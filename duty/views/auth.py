@@ -57,7 +57,7 @@ def forgot(request):
     ctx.update(step="code", username=username)
     if request.POST.get("step") == "send":
         started = time.monotonic()
-        password_reset.request_code(username, timezone.now())
+        password_reset.request_code_later(username, timezone.now())  # 발송은 따로: 응답 시간이 늘 같다
         time.sleep(max(0.0, MIN_SECONDS - (time.monotonic() - started)))
         ctx["sent"] = True
         return render(request, "duty/password_forgot.html", ctx)

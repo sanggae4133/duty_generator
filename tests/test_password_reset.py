@@ -84,13 +84,47 @@ def test_request_cooldown_and_hourly_cap(ga, sent):
     assert len(sent) == 4
 
 
-def test_send_failure_is_silent(ga, monkeypatch):
+def test_send_failure_keeps_previous_code_and_count(ga, sent, monkeypatch):
+    """못 보낸 번호는 발급으로 치지 않는다: 이전 번호가 살아 있고 1시간 횟수도 그대로."""
+    from duty.alarms import senders
+    password_reset.request_code(ga.username, T0)
+    code = code_of(sent)
+
+    def boom(cfg, chat, text):
+        raise senders.SendError("x")
+    monkeypatch.setattr("duty.alarms.senders.telegram_send", boom)
+    password_reset.request_code(ga.username, T0 + timedelta(minutes=2))  # 예외 없이
+    row = PasswordResetCode.objects.get(user=ga)
+    assert row.sends == 1 and row.created_at == T0
+    password_reset.reset_password(ga.username, code, NEW, NEW, T0 + timedelta(minutes=3))
+
+
+def test_first_send_failure_leaves_nothing(ga, monkeypatch):
     from duty.alarms import senders
 
     def boom(cfg, chat, text):
         raise senders.SendError("x")
     monkeypatch.setattr("duty.alarms.senders.telegram_send", boom)
-    password_reset.request_code(ga.username, T0)  # 예외 없이
+    password_reset.request_code(ga.username, T0)
+    assert not PasswordResetCode.objects.exists()
+
+
+def test_checked_code_replaced_before_apply_is_rejected(ga, sent):
+    """번호 확인과 바꾸기 사이에 새 번호가 발급되면 옛 번호로는 못 바꾼다(경쟁 상황)."""
+    password_reset.request_code(ga.username, T0)
+    checked = password_reset._check(ga.username, code_of(sent), T0)
+    password_reset.request_code(ga.username, T0 + timedelta(minutes=2))
+    with pytest.raises(DutyError):
+        password_reset._apply(*checked, NEW, NEW)
+    assert PasswordResetCode.objects.exists()
+
+
+def test_same_code_twice_second_is_generic_error(ga, sent):
+    password_reset.request_code(ga.username, T0)
+    checked = password_reset._check(ga.username, code_of(sent), T0)
+    password_reset._apply(*checked, NEW, NEW)
+    with pytest.raises(DutyError):  # 500 이 아니라 같은 안내
+        password_reset._apply(*checked, NEW, NEW)
 
 
 # ── 바꾸기 ──
@@ -174,6 +208,7 @@ def test_reset_logs_out_other_sessions(ga, sent, client):
 @pytest.fixture(autouse=True)
 def no_pad(monkeypatch):
     monkeypatch.setattr("duty.views.auth.MIN_SECONDS", 0)  # 최소 응답 시간은 테스트에서 끈다
+    monkeypatch.setattr("duty.services.password_reset._spawn", lambda f, *a: f(*a))  # 발송을 그 자리에서
 
 
 GENERIC = "텔레그램을 연결해 둔 계정이면 인증번호를 보냈습니다"
@@ -214,3 +249,22 @@ def test_page_pads_response_time(ga, sent, client, monkeypatch):
     monkeypatch.setattr("duty.views.auth.time.sleep", lambda s: slept.append(s))
     client.post("/password/forgot/", {"step": "send", "username": "NOBODY"})
     assert slept and 1 < slept[0] <= 2
+
+
+def test_page_sends_in_background(ga, client, monkeypatch):
+    """텔레그램 응답 시간이 화면 응답 시간에 드러나지 않게, 발송은 따로 돈다."""
+    spawned = []
+    monkeypatch.setattr("duty.services.password_reset._spawn", lambda f, *a: spawned.append(a))
+    client.post("/password/forgot/", {"step": "send", "username": ga.username})
+    assert spawned and spawned[0][0] == ga.username
+
+
+@pytest.mark.django_db(transaction=True)
+def test_background_send_really_runs_in_thread(make_member, bot, sent, monkeypatch):
+    """실제 스레드(별도 DB 연결)에서 발급·발송이 된다."""
+    from duty.services.password_reset import _in_thread, _pool
+    monkeypatch.setattr("duty.services.password_reset._spawn", lambda f, *a: _pool.submit(_in_thread, f, *a))
+    u = make_member("나", user=True)
+    TelegramAlarmProfile.objects.create(user=u, chat_id="78", verified_at=T0)
+    password_reset.request_code_later(u.username, T0).result(timeout=10)
+    assert len(sent) == 1 and PasswordResetCode.objects.filter(user=u).exists()
