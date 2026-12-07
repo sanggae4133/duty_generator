@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import logging
 import secrets
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -72,7 +73,7 @@ def request_code_later(username: str, now):
 
 
 def request_code(username: str, now) -> None:
-    """대상이면 인증번호를 보낸다. 아니어도(없는 아이디·퇴사·슈퍼유저·텔레그램 없음·봇 꺼짐·너무 잦음) 조용히 끝낸다:
+    """대상이면 인증번호를 보낸다. 아니어도(없는 아이디·퇴사·텔레그램 없음·봇 꺼짐·너무 잦음) 조용히 끝낸다:
     화면은 늘 같은 문구라 계정·연결 여부가 드러나지 않는다. 텔레그램 호출은 DB 트랜잭션 밖에서(SQLite 쓰기 잠금을 잡지 않게),
     못 보내면 발급을 되돌린다(이전 번호·횟수 그대로)."""
     got = _reserve(username, now)
@@ -88,7 +89,7 @@ def request_code(username: str, now) -> None:
 
 @transaction.atomic
 def _reserve(username: str, now):
-    user = User.objects.filter(username=(username or "").strip(), is_active=True, is_superuser=False).first()
+    user = User.objects.filter(username=(username or "").strip(), is_active=True).first()
     chat = _chat(user) if user and available() else None
     if not chat:
         return None
@@ -127,12 +128,29 @@ def reset_password(username: str, code: str, new1: str, new2: str, now) -> User:
     chat = _chat(user)  # 트랜잭션 밖에서 알린다
     if chat:
         _send(user, chat, "[NXT 당번표] 비밀번호가 바뀌었습니다. 본인이 아니면 관리자에게 바로 알리세요.")
+    if user.is_superuser:  # 관리자 텔레그램 하나가 털려도 혼자 몰래 장악하지 못하게, 다른 슈퍼유저 모두에게
+        text = (f"[NXT 당번표] 관리자 계정 {user.username}의 비밀번호가 텔레그램 인증으로 바뀌었습니다. "
+                "본인이 한 게 아니면 바로 확인하세요.")
+        for p in TelegramAlarmProfile.objects.filter(user__is_superuser=True, user__is_active=True,
+                                                     verified_at__isnull=False).exclude(chat_id="").exclude(user=user):
+            _spawn(_send_retry, p.user, p.chat_id, text)
     return user
+
+
+def _send_retry(user: User, chat: str, text: str, tries: int = 3, wait: float = 5) -> None:
+    """놓치면 안 되는 알림: 몇 번 다시 보내고, 끝내 못 보내면 오류 로그(장애 확인용).
+    ponytail: 영구 큐는 없다 — 텔레그램이 오래 막히면 로그로만 남는다."""
+    for i in range(tries):
+        if _send(user, chat, text):
+            return
+        if i < tries - 1:
+            time.sleep(wait)
+    log.error("password reset admin alert lost: to user=%s", user.pk)
 
 
 @transaction.atomic
 def _check(username: str, code: str, now) -> tuple[User, str, object] | None:
-    user = User.objects.filter(username=(username or "").strip(), is_active=True, is_superuser=False).first()
+    user = User.objects.filter(username=(username or "").strip(), is_active=True).first()
     row = PasswordResetCode.objects.select_for_update().filter(user=user).first() if user else None
     if not row or not row.code_hash or now - row.created_at > TTL or row.attempts >= MAX_ATTEMPTS:
         return None
