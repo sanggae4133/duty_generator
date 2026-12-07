@@ -563,6 +563,16 @@ class TelegramAlarmProfile(models.Model):
     link_expires_at = models.DateTimeField(null=True, blank=True)
 
 
+class PasswordResetCode(models.Model):
+    """비밀번호 찾기 인증번호(services/password_reset.py). 사용자당 한 줄. 번호는 HMAC 만 저장한다."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="password_reset")
+    code_hash = models.CharField(max_length=64, blank=True)  # 빈 값 = 쓸 수 있는 번호 없음(폐기)
+    created_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    window_start = models.DateTimeField()  # 1시간 발급 수를 세는 시작 시각
+    sends = models.PositiveSmallIntegerField(default=0)
+
+
 class PushAlarmSubscription(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="push_subscriptions")
     endpoint = models.CharField(max_length=500, unique=True)
