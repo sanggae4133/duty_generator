@@ -51,7 +51,7 @@ def test_request_sends_code_and_stores_only_hash(ga, sent):
     assert code not in row.code_hash and len(row.code_hash) == 64
 
 
-@pytest.mark.parametrize("case", ["unknown", "inactive", "no_telegram", "unverified", "superuser", "bot_off"])
+@pytest.mark.parametrize("case", ["unknown", "inactive", "no_telegram", "unverified", "bot_off"])
 def test_request_silently_does_nothing(case, ga, sent, make_member):
     name = ga.username
     if case == "unknown":
@@ -62,8 +62,6 @@ def test_request_silently_does_nothing(case, ga, sent, make_member):
         TelegramAlarmProfile.objects.filter(user=ga).delete()
     elif case == "unverified":
         TelegramAlarmProfile.objects.filter(user=ga).update(verified_at=None)
-    elif case == "superuser":
-        User.objects.filter(pk=ga.pk).update(is_superuser=True, is_staff=True)
     elif case == "bot_off":
         conf = alarm_settings.current()
         conf.telegram_bot_token = ""
@@ -268,3 +266,55 @@ def test_background_send_really_runs_in_thread(make_member, bot, sent, monkeypat
     TelegramAlarmProfile.objects.create(user=u, chat_id="78", verified_at=T0)
     password_reset.request_code_later(u.username, T0).result(timeout=10)
     assert len(sent) == 1 and PasswordResetCode.objects.filter(user=u).exists()
+
+
+def test_superuser_reset_alerts_other_superusers(ga, sent, make_member):
+    """슈퍼유저도 찾을 수 있다. 바뀌면 텔레그램을 연결한 다른 재직 슈퍼유저 모두에게 알린다(아이디만, 실명 없음)."""
+    User.objects.filter(pk=ga.pk).update(is_superuser=True, is_staff=True)
+    other = make_member("나", user=True)
+    gone = make_member("다", user=True)
+    plain = make_member("라", user=True)
+    User.objects.filter(pk__in=[other.pk, gone.pk]).update(is_superuser=True, is_staff=True)
+    User.objects.filter(pk=gone.pk).update(is_active=False)
+    for u, chat in ((other, "81"), (gone, "82"), (plain, "83")):
+        TelegramAlarmProfile.objects.create(user=u, chat_id=chat, verified_at=T0)
+    password_reset.request_code(ga.username, T0)
+    assert [c for c, _ in sent] == ["77"]  # 번호 요청 때는 아무에게도 안 알린다
+    password_reset.reset_password(ga.username, code_of(sent), NEW, NEW, T0 + timedelta(minutes=1))
+    alerts = [(c, t) for c, t in sent[1:] if c != "77"]
+    assert [c for c, _ in alerts] == ["81"]
+    assert f"관리자 계정 {ga.username}의 비밀번호가 텔레그램 인증으로 바뀌었습니다" in alerts[0][1]
+    User.objects.filter(pk=ga.pk).update(name="가상관리자")
+    password_reset.request_code(ga.username, T0 + timedelta(minutes=5))
+    password_reset.reset_password(ga.username, code_of(sent), NEW + "1", NEW + "1", T0 + timedelta(minutes=6))
+    assert "가상관리자" not in sent[-1][1] and sent[-1][0] == "81"  # 실명은 넣지 않는다
+
+
+def test_plain_reset_does_not_alert_superusers(ga, sent, make_member):
+    boss = make_member("나", user=True)
+    User.objects.filter(pk=boss.pk).update(is_superuser=True, is_staff=True)
+    TelegramAlarmProfile.objects.create(user=boss, chat_id="81", verified_at=T0)
+    password_reset.request_code(ga.username, T0)
+    password_reset.reset_password(ga.username, code_of(sent), NEW, NEW, T0 + timedelta(minutes=1))
+    assert {c for c, _ in sent} == {"77"}
+
+
+def test_admin_alert_retries_then_logs(ga, monkeypatch, caplog):
+    from duty.alarms import senders
+    calls = []
+
+    def flaky(cfg, chat, text):
+        calls.append(chat)
+        if len(calls) < 3:
+            raise senders.SendError("x")
+        return {}
+    monkeypatch.setattr("duty.alarms.senders.telegram_send", flaky)
+    monkeypatch.setattr("duty.services.password_reset.time.sleep", lambda s: None)
+    password_reset._send_retry(ga, "81", "t")
+    assert len(calls) == 3 and "alert lost" not in caplog.text
+
+    def down(cfg, chat, text):
+        raise senders.SendError("x")
+    monkeypatch.setattr("duty.alarms.senders.telegram_send", down)
+    password_reset._send_retry(ga, "81", "t")
+    assert "password reset admin alert lost" in caplog.text
