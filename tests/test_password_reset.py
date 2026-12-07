@@ -1,0 +1,216 @@
+"""비밀번호 찾기(텔레그램 인증번호, docs/superpowers/specs/2026-12-07-password-forgot-design.md). 이름은 모두 가상.
+텔레그램은 senders.telegram_send 를 바꿔 실제로 보내지 않는다."""
+import re
+from datetime import datetime, timedelta
+
+import pytest
+from django.contrib.auth import authenticate
+from django.utils import timezone
+
+from duty.errors import DutyError
+from duty.models import PasswordResetCode, TelegramAlarmProfile, User
+from duty.services import alarm_settings, password_reset
+
+T0 = timezone.make_aware(datetime(2026, 12, 7, 9, 0))
+NEW = "Fresh-pass-2468"
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    out = []
+    monkeypatch.setattr("duty.alarms.senders.telegram_send", lambda cfg, chat, text: out.append((chat, text)) or {})
+    return out
+
+
+@pytest.fixture
+def bot(db):
+    conf = alarm_settings.current()
+    conf.telegram_bot_token = "1234567890:" + "FAKE" + "x" * 31  # 진짜처럼 보이지 않게 조립
+    alarm_settings.save(conf)
+
+
+@pytest.fixture
+def ga(make_member, bot):
+    u = make_member("가", user=True)
+    TelegramAlarmProfile.objects.create(user=u, chat_id="77", verified_at=T0)
+    return u
+
+
+def code_of(sent):
+    return re.search(r"인증번호: (\d{6})", sent[-1][1]).group(1)
+
+
+# ── 발급 ──
+
+def test_request_sends_code_and_stores_only_hash(ga, sent):
+    password_reset.request_code(ga.username, T0)
+    assert len(sent) == 1 and sent[0][0] == "77"
+    code = code_of(sent)
+    assert "10분" in sent[0][1] and "http" not in sent[0][1]  # 링크 없음
+    row = PasswordResetCode.objects.get(user=ga)
+    assert code not in row.code_hash and len(row.code_hash) == 64
+
+
+@pytest.mark.parametrize("case", ["unknown", "inactive", "no_telegram", "unverified", "superuser", "bot_off"])
+def test_request_silently_does_nothing(case, ga, sent, make_member):
+    name = ga.username
+    if case == "unknown":
+        name = "NOBODY"
+    elif case == "inactive":
+        User.objects.filter(pk=ga.pk).update(is_active=False)
+    elif case == "no_telegram":
+        TelegramAlarmProfile.objects.filter(user=ga).delete()
+    elif case == "unverified":
+        TelegramAlarmProfile.objects.filter(user=ga).update(verified_at=None)
+    elif case == "superuser":
+        User.objects.filter(pk=ga.pk).update(is_superuser=True, is_staff=True)
+    elif case == "bot_off":
+        conf = alarm_settings.current()
+        conf.telegram_bot_token = ""
+        alarm_settings.save(conf)
+    password_reset.request_code(name, T0)  # 예외 없이
+    assert sent == [] and not PasswordResetCode.objects.exists()
+
+
+def test_request_cooldown_and_hourly_cap(ga, sent):
+    password_reset.request_code(ga.username, T0)
+    password_reset.request_code(ga.username, T0 + timedelta(seconds=30))  # 60초 안: 안 보냄
+    assert len(sent) == 1
+    password_reset.request_code(ga.username, T0 + timedelta(minutes=2))
+    password_reset.request_code(ga.username, T0 + timedelta(minutes=4))
+    password_reset.request_code(ga.username, T0 + timedelta(minutes=6))  # 1시간 3번 넘음
+    assert len(sent) == 3
+    password_reset.request_code(ga.username, T0 + timedelta(minutes=61))  # 1시간 지나면 다시
+    assert len(sent) == 4
+
+
+def test_send_failure_is_silent(ga, monkeypatch):
+    from duty.alarms import senders
+
+    def boom(cfg, chat, text):
+        raise senders.SendError("x")
+    monkeypatch.setattr("duty.alarms.senders.telegram_send", boom)
+    password_reset.request_code(ga.username, T0)  # 예외 없이
+
+
+# ── 바꾸기 ──
+
+def test_reset_changes_password_and_notifies(ga, sent, rf):
+    password_reset.request_code(ga.username, T0)
+    password_reset.reset_password(ga.username, code_of(sent), NEW, NEW, T0 + timedelta(minutes=5))
+    assert authenticate(rf.post("/login/"), username=ga.username, password=NEW) is not None
+    assert not PasswordResetCode.objects.exists()
+    assert "비밀번호가 바뀌었습니다" in sent[-1][1]
+
+
+def test_code_is_single_use_and_expires(ga, sent):
+    password_reset.request_code(ga.username, T0)
+    code = code_of(sent)
+    with pytest.raises(DutyError, match="인증번호가 맞지 않거나 만료됐습니다"):
+        password_reset.reset_password(ga.username, code, NEW, NEW, T0 + timedelta(minutes=11))
+    password_reset.request_code(ga.username, T0 + timedelta(minutes=12))
+    code = code_of(sent)
+    password_reset.reset_password(ga.username, code, NEW, NEW, T0 + timedelta(minutes=13))
+    with pytest.raises(DutyError):
+        password_reset.reset_password(ga.username, code, "Other-pass-1357", "Other-pass-1357", T0 + timedelta(minutes=14))
+
+
+def test_new_code_replaces_old(ga, sent):
+    password_reset.request_code(ga.username, T0)
+    old = code_of(sent)
+    password_reset.request_code(ga.username, T0 + timedelta(minutes=2))
+    if old == code_of(sent):  # 우연히 같으면(백만 분의 1) 이 확인은 건너뛴다
+        return
+    with pytest.raises(DutyError):
+        password_reset.reset_password(ga.username, old, NEW, NEW, T0 + timedelta(minutes=3))
+
+
+def test_five_wrong_codes_kill_the_code(ga, sent):
+    password_reset.request_code(ga.username, T0)
+    code = code_of(sent)
+    wrong = f"{(int(code) + 1) % 10**6:06d}"
+    for _ in range(5):
+        with pytest.raises(DutyError):
+            password_reset.reset_password(ga.username, wrong, NEW, NEW, T0)
+    with pytest.raises(DutyError):  # 맞는 번호도 이제 안 된다
+        password_reset.reset_password(ga.username, code, NEW, NEW, T0)
+
+
+def test_unknown_user_same_error(db):
+    with pytest.raises(DutyError, match="인증번호가 맞지 않거나 만료됐습니다"):
+        password_reset.reset_password("NOBODY", "123456", NEW, NEW, T0)
+
+
+def test_weak_or_mismatched_password_keeps_code(ga, sent):
+    from django.core.exceptions import ValidationError
+    password_reset.request_code(ga.username, T0)
+    code = code_of(sent)
+    with pytest.raises(ValidationError):
+        password_reset.reset_password(ga.username, code, "1234", "1234", T0)
+    with pytest.raises(ValidationError):
+        password_reset.reset_password(ga.username, code, NEW, NEW + "x", T0)
+    assert PasswordResetCode.objects.get(user=ga).attempts == 0
+    password_reset.reset_password(ga.username, code, NEW, NEW, T0)  # 번호는 살아 있다
+
+
+def test_reset_clears_login_lockout(ga, sent, client, settings):
+    for _ in range(5):
+        client.post("/login/", {"username": ga.username, "password": "wrong-Pw-000"})
+    assert client.post("/login/", {"username": ga.username, "password": "unused-Pw-123"}).status_code != 302  # 잠김
+    password_reset.request_code(ga.username, timezone.now())
+    password_reset.reset_password(ga.username, code_of(sent), NEW, NEW, timezone.now())
+    assert client.post("/login/", {"username": ga.username, "password": NEW}).status_code == 302
+
+
+def test_reset_logs_out_other_sessions(ga, sent, client):
+    client.force_login(ga)
+    password_reset.request_code(ga.username, timezone.now())
+    password_reset.reset_password(ga.username, code_of(sent), NEW, NEW, timezone.now())
+    assert client.get("/").status_code == 302  # 옛 세션은 끊긴다
+
+
+# ── 화면 ──
+
+@pytest.fixture(autouse=True)
+def no_pad(monkeypatch):
+    monkeypatch.setattr("duty.views.auth.MIN_SECONDS", 0)  # 최소 응답 시간은 테스트에서 끈다
+
+
+GENERIC = "텔레그램을 연결해 둔 계정이면 인증번호를 보냈습니다"
+
+
+def test_page_flow(ga, sent, client):
+    assert 'href="/password/forgot/"' in client.get("/login/").content.decode()
+    body = client.get("/password/forgot/").content.decode()
+    assert 'name="username"' in body
+    body = client.post("/password/forgot/", {"step": "send", "username": ga.username}).content.decode()
+    assert GENERIC in body and 'name="code"' in body
+    r = client.post("/password/forgot/", {"step": "reset", "username": ga.username, "code": code_of(sent),
+                                          "new_password1": NEW, "new_password2": NEW}, follow=True)
+    assert r.redirect_chain[-1][0] == "/login/" and "비밀번호를 바꿨습니다" in r.content.decode()
+
+
+def test_page_same_response_for_unknown_user(ga, sent, client):
+    a = client.post("/password/forgot/", {"step": "send", "username": ga.username}).content.decode()
+    b = client.post("/password/forgot/", {"step": "send", "username": "NOBODY"}).content.decode()
+    norm = lambda s, name: re.sub(r"[A-Za-z0-9]{64}", "", s).replace(name, "X")  # noqa: E731
+    assert norm(a, ga.username) == norm(b, "NOBODY")
+
+
+def test_page_wrong_code_generic_error(ga, sent, client):
+    body = client.post("/password/forgot/", {"step": "reset", "username": ga.username, "code": "000000",
+                                             "new_password1": NEW, "new_password2": NEW}).content.decode()
+    assert "인증번호가 맞지 않거나 만료됐습니다" in body
+
+
+def test_page_bot_off_says_ask_admin(db, client):
+    body = client.get("/password/forgot/").content.decode()
+    assert "관리자에게 비밀번호 초기화를 요청하세요" in body and 'name="username"' not in body
+
+
+def test_page_pads_response_time(ga, sent, client, monkeypatch):
+    slept = []
+    monkeypatch.setattr("duty.views.auth.MIN_SECONDS", 2)
+    monkeypatch.setattr("duty.views.auth.time.sleep", lambda s: slept.append(s))
+    client.post("/password/forgot/", {"step": "send", "username": "NOBODY"})
+    assert slept and 1 < slept[0] <= 2

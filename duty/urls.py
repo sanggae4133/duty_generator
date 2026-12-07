@@ -34,6 +34,7 @@ urlpatterns = [
     path("login/", auth_views.LoginView.as_view(template_name="duty/login.html", authentication_form=LoginForm), name="login"),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
     path("password/", auth_views_local.PasswordChange.as_view(), name="password_change"),
+    path("password/forgot/", auth_views_local.forgot, name="password_forgot"),
     path("", roster_views.roster, name="roster"),
     path("day/<isodate:d>/", roster_views.day, name="day"),
     path("cell/<isodate:d>/<str:cell>/", roster_views.cell, name="cell"),
