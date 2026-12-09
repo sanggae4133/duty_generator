@@ -29,16 +29,16 @@ def world(make_member, admin_user, fixed_today, it_board):
 def test_changes_allowed_on_no_work_day(world, admin_user, it_board):
     """근무 없음은 체크할 때 그날을 비울 뿐, 필요한 사람은 다시 넣을 수 있다."""
     _, m = world
-    memos.save(admin_user, it_board, "day", D, "휴무", no_work=True, confirm=memos.affected(it_board, D))
+    nw, _ = memos.create(admin_user, it_board, "day", D, "휴무", no_work=True, confirm=memos.affected(it_board, D))
     changes.change_cell(admin_user, it_board, D, "normal", None, m["다"])
     assert Commute.objects.filter(date=D, member=m["다"]).exists()
-    memos.save(admin_user, it_board, "day", D, "휴무(오전 점검)", no_work=True)  # 이미 근무 없음: 글만 고치면 다시 지우지 않는다
+    memos.update(admin_user, it_board, "day", D, nw.pk, "휴무(오전 점검)", no_work=True)  # 이미 근무 없음: 글만 고치면 다시 지우지 않는다
     assert Commute.objects.filter(date=D, member=m["다"]).exists()
 
 
 def test_plain_day_memo_does_not_block(world, admin_user, it_board):
     _, m = world
-    memos.save(admin_user, it_board, "day", D, "행사")
+    memos.create(admin_user, it_board, "day", D, "행사")
     changes.change_cell(admin_user, it_board, D, "night", None, m["다"])
 
 
@@ -56,7 +56,7 @@ def test_unpublish_skips_no_work_days(make_member, admin_user, it_board, fixed_t
         Commute.objects.create(period=b, date=date(2026, 11, day), member=na, shift="normal")
     publish(a, date(2026, 11, 16))
     publish(b, date(2026, 11, 16))  # A 의 17·18일 행이 publish_undo 로
-    memos.save(admin_user, it_board, "day", D, "휴무", no_work=True, confirm=memos.affected(it_board, D))
+    memos.create(admin_user, it_board, "day", D, "휴무", no_work=True, confirm=memos.affected(it_board, D))
     assert unpublish_info(b).restored_rows == 1
     unpublish(b)
     assert list(Commute.objects.filter(period=a).values_list("date", flat=True)) == [date(2026, 11, 17)]

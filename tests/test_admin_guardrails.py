@@ -29,12 +29,13 @@ def test_memo_form_says_who_gets_notice(admin_client_ok, make_member, it_board):
 
 
 def test_memo_save_without_notice(admin_user, it_board):
-    memos.save(admin_user, it_board, "day", date(2026, 11, 18), "오타", notify=False)
+    d = date(2026, 11, 18)
+    m, _ = memos.create(admin_user, it_board, "day", d, "오타", notify=False)
     assert not Memo.objects.get().notice_pending
-    memos.save(admin_user, it_board, "day", date(2026, 11, 18), "오타 고침")
+    memos.update(admin_user, it_board, "day", d, m.pk, "오타 고침")
     assert Memo.objects.get().notice_pending
     # 아직 안 나간 알림이 있으면 바로 이어 오타만 고쳐(알림 끔) 저장해도 그 알림은 살아 있다(고친 글로 나간다)
-    memos.save(admin_user, it_board, "day", date(2026, 11, 18), "오타 고침.", notify=False)
+    memos.update(admin_user, it_board, "day", d, m.pk, "오타 고침.", notify=False)
     assert Memo.objects.get().notice_pending
 
 
@@ -51,8 +52,8 @@ def test_past_memo_is_not_notified(admin_user, make_member, it_board, monkeypatc
     Board.objects.filter(pk=it_board.pk).update(notify_memos=True)
     sent = []
     monkeypatch.setattr("duty.services.memo_notice.send_to_user", lambda *a: sent.append(a) or 1)
-    memos.save(admin_user, it_board, "week", date(2026, 11, 10), "지난주 기록")  # 11/9 ~ 11/15 주
-    memos.save(admin_user, it_board, "day", date(2026, 11, 16), "오늘")
+    memos.create(admin_user, it_board, "week", date(2026, 11, 10), "지난주 기록")  # 11/9 ~ 11/15 주
+    memos.create(admin_user, it_board, "day", date(2026, 11, 16), "오늘")
     now = timezone.make_aware(datetime(2026, 11, 16, 9, 0))
     assert memo_notice.tick(now) == 1 and "오늘" in sent[0][3]
 

@@ -1,4 +1,5 @@
-"""메모(날·주·달)와 근무 없음(설계 4.8·6.5). 편집은 그 근무표 관리 그룹만."""
+"""메모(날·주·달)와 근무 없음(설계 4.8·6.5, 읽기 범위 2026-12-09-memo-audience).
+쓰기는 그 근무표 관리 그룹만, 읽기는 메모마다 audience 가 정한다. 근무 없음은 늘 전체 공개."""
 from datetime import date, timedelta
 
 from django.core.exceptions import PermissionDenied
@@ -7,9 +8,12 @@ from django.utils import timezone
 
 from .. import perms
 from ..errors import DutyError
-from ..models import ChangeLog, Commute, DutyAssignment, Memo, Period
+from ..shifts import DEVELOPER, STAFF
+from ..models import ChangeLog, Commute, Department, DutyAssignment, Memo, Period
 
 DAY, WEEK, MONTH = Memo.Scope.DAY, Memo.Scope.WEEK, Memo.Scope.MONTH
+ALL, ADMINS, PICK = Memo.Audience.ALL, Memo.Audience.ADMINS, Memo.Audience.PICK
+TYPES = (STAFF, DEVELOPER)
 MAX_TEXT = Memo._meta.get_field("text").max_length
 
 
@@ -56,56 +60,142 @@ def _clear_day(user, board, d: date) -> int:
     return n
 
 
-@transaction.atomic
-def save(user, board, scope: str, d: date, text: str, no_work: bool = False, confirm: int | None = None,
-         notify: bool = True) -> int:
-    """메모를 저장하고 지운 근무의 사람 수를 돌려준다. 글이 비고 근무 없음도 아니면 지운다.
-    notify=False 면 바뀌어도 메모 알림을 보내지 않는다(오타 고침 등).
-    근무 없음으로 저장할 때 그날 배정이 있으면 confirm 이 확인창에서 본 인원수와 같아야 한다(그사이 바뀌었거나 없으면 DutyError)."""
-    _require_admin(user, board)
-    d = normalize(scope, d)
+def _reader(user, board):
+    """user 가 board 의 메모를 읽을 수 있는지 보는 함수(관리자 여부는 한 번만 묻는다)."""
+    if user is None:
+        raise ValueError("메모 읽기에는 사용자가 필요합니다.")
+    if not user.is_active:  # 퇴사자는 로그인도 못 하지만, 규칙 함수도 닫아 둔다
+        return lambda m: False
+    admin = perms.is_board_admin(user, board)
+    dept = user.department if user.department_id and user.department.board_id == board.pk else None
+
+    def ok(m: Memo) -> bool:
+        if user.is_superuser or m.audience == ALL or (m.created_by_id is not None and m.created_by_id == user.pk):
+            return True
+        if m.audience == ADMINS:
+            return admin
+        return dept is not None and user.type in m.types and dept.pk in {x.pk for x in m.depts.all()}
+    return ok
+
+
+def can_read(user, memo: Memo) -> bool:
+    return _reader(user, memo.board)(memo)
+
+
+def can_edit(user, memo: Memo) -> bool:
+    return perms.is_board_admin(user, memo.board) and can_read(user, memo)
+
+
+def for_range(board, start: date, end: date, user) -> dict[str, dict[date, list[Memo]]]:
+    """start~end 화면에 걸리는, user 가 읽을 수 있는 일반 메모(근무 없음 빼고, id 순):
+    {"day": {날짜: [메모…]}, "week": {월요일: [...]}, "month": {1일: [...]}}. 근무 없음은 no_work_memos."""
+    ok = _reader(user, board)
+    lo = min(normalize(WEEK, start), normalize(MONTH, start))
+    out = {DAY: {}, WEEK: {}, MONTH: {}}
+    rows = (Memo.objects.filter(board=board, no_work=False, date__gte=lo, date__lte=end)
+            .select_related("board").prefetch_related("depts").order_by("id"))
+    for m in rows:
+        if (m.scope != DAY or m.date >= start) and ok(m):
+            out[m.scope].setdefault(m.date, []).append(m)
+    return out
+
+
+def no_work_memos(board, start: date, end: date) -> dict[date, Memo]:
+    """근무 없음 메모(늘 전체 공개라 거르지 않는다)."""
+    return {m.date: m for m in Memo.objects.filter(board=board, scope=DAY, no_work=True, date__gte=start, date__lte=end)}
+
+
+def no_work_days(board, start: date, end: date) -> set[date]:
+    return set(no_work_memos(board, start, end))
+
+
+def editable(user, board, scope: str, d: date, memo_id) -> Memo:
+    """그 근무표·범위·날짜의 메모이고 내가 고칠 수 있어야 한다(아니면 PermissionDenied, 뷰는 404)."""
+    raw = str(memo_id or "")
+    if scope not in Memo.Scope.values or not (raw.isascii() and raw.isdigit() and len(raw) <= 18):  # "²"·아주 긴 수는 500 대신 404
+        raise PermissionDenied("고칠 수 없는 메모입니다.")
+    m = (Memo.objects.filter(pk=int(raw), board=board, scope=scope, date=normalize(scope, d))
+         .select_related("board").prefetch_related("depts").first())
+    if m is None or not can_edit(user, m):
+        raise PermissionDenied("고칠 수 없는 메모입니다.")
+    return m
+
+
+def _clean(board, scope, d, text, no_work, audience, depts, types):
     text = (text or "").strip()
+    if audience not in Memo.Audience.values:
+        raise DutyError("알 수 없는 읽기 범위입니다.")
     if no_work and scope != DAY:
         raise DutyError("근무 없음은 날 메모에만 달 수 있습니다.")
     if no_work and d.weekday() >= 5:
         raise DutyError("근무 없음은 평일에만 달 수 있습니다.")
+    if no_work and audience != ALL:
+        raise DutyError("근무 없음은 전체 공개 메모에만 켤 수 있습니다.")
     if len(text) > MAX_TEXT:
         raise DutyError(f"메모는 {MAX_TEXT}자까지 쓸 수 있습니다.")
-    if not text and not no_work:
-        delete(user, board, scope, d)
+    if audience != PICK:
+        return text, [], []
+    want, kinds = set(depts), list(dict.fromkeys(types))
+    found = list(Department.objects.filter(board=board, pk__in=want))
+    if not want or len(found) != len(want) or not kinds or not set(kinds) <= set(TYPES):
+        raise DutyError("읽을 부서와 구분을 하나 이상 고르세요.")
+    return text, found, kinds
+
+
+def _turn_on_no_work(user, board, d, memo, confirm) -> int:
+    """근무 없음을 켤 때: 하루 하나, 처음 켤 때만 그날 배정을 비운다(확인 인원수가 맞아야)."""
+    if Memo.objects.filter(board=board, scope=DAY, date=d, no_work=True).exclude(pk=memo.pk if memo else None).exists():
+        raise DutyError("이 날에는 이미 근무 없음 메모가 있습니다. 그 메모를 고치세요.")
+    if memo is not None and memo.no_work:
         return 0
-    cleared = 0
-    old = Memo.objects.filter(board=board, scope=scope, date=d).first()
-    if no_work and not (old and old.no_work):  # 근무 없음을 켤 때만 비운다(그 뒤 넣은 사람은 글을 고쳐도 남는다)
-        n = affected(board, d)
-        if n and confirm != n:
-            raise DutyError(f"{n}명의 근무가 지워집니다. 확인하고 다시 저장해 주세요.")
-        cleared = _clear_day(user, board, d)
-    fields = {"text": text, "no_work": no_work}
-    if old is None or old.text != text or old.no_work != no_work:  # 새로 달거나 바꿨을 때만 메모 알림(memo_notice)
-        # 알림 끔이어도 아직 안 나간 알림은 살린다(저장 직후 오타 고침이 먼저 알림을 지우지 않게)
-        fields.update(notice_pending=notify or bool(old and old.notice_pending), edited_by=user, edited_at=timezone.now())
-    Memo.objects.update_or_create(board=board, scope=scope, date=d, defaults=fields)
-    return cleared
+    n = affected(board, d)
+    if n and confirm != n:
+        raise DutyError(f"{n}명의 근무가 지워집니다. 확인하고 다시 저장해 주세요.")
+    return _clear_day(user, board, d)
 
 
 @transaction.atomic
-def delete(user, board, scope: str, d: date) -> None:
-    """메모를 지운다. 근무 없음 날이었으면 빈 날이 되고, 근무 변경 '넣기'로 다시 채운다."""
+def create(user, board, scope: str, d: date, text: str, *, no_work=False, audience=ALL, depts=(), types=(),
+           confirm=None, notify=True) -> tuple[Memo, int]:
+    """새 메모와 지운 근무의 사람 수. notify=False 면 메모 알림을 보내지 않는다."""
     _require_admin(user, board)
-    Memo.objects.filter(board=board, scope=scope, date=normalize(scope, d)).delete()
+    d = normalize(scope, d)
+    text, dept_rows, types = _clean(board, scope, d, text, no_work, audience, depts, types)
+    if not text and not no_work:
+        raise DutyError("메모 내용을 쓰세요.")
+    cleared = _turn_on_no_work(user, board, d, None, confirm) if no_work else 0
+    m = Memo.objects.create(board=board, scope=scope, date=d, text=text, no_work=no_work, audience=audience,
+                            types=types, notice_pending=notify, created_by=user, edited_by=user, edited_at=timezone.now())
+    m.depts.set(dept_rows)
+    return m, cleared
 
 
-def no_work_days(board, start: date, end: date) -> set[date]:
-    return set(Memo.objects.filter(board=board, scope=DAY, no_work=True, date__gte=start, date__lte=end)
-               .values_list("date", flat=True))
+@transaction.atomic
+def update(user, board, scope: str, d: date, memo_id, text: str, *, no_work=False, audience=ALL, depts=(), types=(),
+           confirm=None, notify=True) -> tuple[Memo | None, int]:
+    """그 메모를 고친다. 글이 비고 근무 없음도 아니면 그 메모만 지우고 (None, 0)."""
+    _require_admin(user, board)
+    m = editable(user, board, scope, d, memo_id)
+    text, dept_rows, types = _clean(board, m.scope, m.date, text, no_work, audience, depts, types)
+    if no_work and not m.no_work and m.audience != ALL:  # 보낸 범위가 all 이어도: 숨기던 글을 조용히 공개하지 않는다
+        raise DutyError("범위를 정한 메모에는 근무 없음을 켤 수 없습니다. 새 메모로 쓰세요.")
+    if not text and not no_work:
+        m.delete()
+        return None, 0
+    cleared = _turn_on_no_work(user, board, m.date, m, confirm) if no_work else 0
+    before = (m.text, m.no_work, m.audience, sorted(m.types), sorted(x.pk for x in m.depts.all()))
+    after = (text, no_work, audience, sorted(types), sorted(x.pk for x in dept_rows))
+    if before != after:  # 바뀌었을 때만 알림. 알림 끔이어도 아직 안 나간 알림은 살린다(저장 직후 오타 고침)
+        m.text, m.no_work, m.audience, m.types = text, no_work, audience, types
+        m.notice_pending = notify or m.notice_pending
+        m.edited_by, m.edited_at = user, timezone.now()
+        m.save()
+        m.depts.set(dept_rows)
+    return m, cleared
 
 
-def for_range(board, start: date, end: date) -> dict[str, dict[date, Memo]]:
-    """start~end 화면에 걸리는 메모: {"day": {날짜: 메모}, "week": {월요일: 메모}, "month": {1일: 메모}}."""
-    lo = min(normalize(WEEK, start), normalize(MONTH, start))
-    out = {DAY: {}, WEEK: {}, MONTH: {}}
-    for m in Memo.objects.filter(board=board, date__gte=lo, date__lte=end):
-        if m.scope != DAY or m.date >= start:
-            out[m.scope][m.date] = m
-    return out
+@transaction.atomic
+def delete(user, board, scope: str, d: date, memo_id) -> None:
+    """그 메모만 지운다. 근무 없음 날이었으면 빈 날이 되고, 근무 변경 '넣기'로 다시 채운다."""
+    _require_admin(user, board)
+    editable(user, board, scope, d, memo_id).delete()

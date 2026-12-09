@@ -59,7 +59,7 @@ holidays.sync(today)  # 실제 공휴일(작업자가 하는 일)
 # 가짜 임시 휴장일: 오늘이 월~목이면 이번 주 금요일, 아니면 다음 주 금요일(영상 첫 화면 또는 [월간]에 보이게)
 Holiday.objects.update_or_create(date=mon + timedelta(days=4 if today.weekday() < 4 else 11),
                                  defaults={"name": "임시 휴장일", "source": Holiday.Source.MANUAL, "active": True})
-memos.save(admin, it, "day", nxt.start_date + timedelta(days=2), "부서 워크숍", no_work=True)  # 근무 없음 날
+memos.create(admin, it, "day", nxt.start_date + timedelta(days=2), "부서 워크숍", no_work=True)  # 근무 없음 날
 fill(now, workers)
 generate.run_generation(now, seed=1, by=admin)  # 장중관제 + 점심당번(새벽 근무자)
 publish.publish(now, mon, by=admin)
@@ -69,9 +69,9 @@ row = Commute.objects.filter(period=now, date=d, shift="normal").exclude(member_
 changes.change_cell(admin, it, d, "normal", row.member, people[-1])  # 바뀐 칸 표시용
 off = Commute.objects.filter(period=now, date=d, shift="dinner").exclude(member__in=[member, manager]).first()
 changes.set_reason(admin, it, d, off.member, "휴가")  # 취소선·회색 이름(휴가)
-memos.save(admin, it, "day", d, "분기 보고 마감")
-memos.save(admin, it, "week", d, "목요일 오후 전산 점검")
-memos.save(admin, it, "month", d, "본부 점심: 김가나, 이다라")
+memos.create(admin, it, "day", d, "분기 보고 마감")
+memos.create(admin, it, "week", d, "목요일 오후 전산 점검")
+memos.create(admin, it, "month", d, "본부 점심: 김가나, 이다라")
 
 fill(nxt, [u for u in workers if u.department.code != "MEMS"])  # MEMS 는 담당자 영상에서 입력
 mems = [u for u in workers if u.department.code == "MEMS"]

@@ -370,7 +370,7 @@ class MemoAudience(models.TextChoices):
 
 class Memo(models.Model):
     """메모(설계 4.8·6.5): 회차가 아니라 (근무표, 날짜)에 붙는다. (근무표, 범위, 날짜)에 여러 개. week = 그 주 월요일, month = 그 달 1일에 저장한다.
-    no_work(근무 없음)는 날 메모에만: 그날은 배정이 늘 비어 있고 근무 변경을 막는다(services/memos.save 가 배정을 지운다). 근무 없음은 하루 하나, 늘 전체 공개."""
+    no_work(근무 없음)는 날 메모에만: 그날은 배정이 늘 비어 있고 근무 변경을 막는다(services/memos.create·update 가 배정을 지운다). 근무 없음은 하루 하나, 늘 전체 공개."""
     Scope = MemoScope
     Audience = MemoAudience
 
