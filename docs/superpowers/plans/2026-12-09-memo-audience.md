@@ -129,6 +129,8 @@ def test_0032_backfills_and_refuses_reverse():
     apps = _migrate(AFTER_32)
     m = apps.get_model("duty", "Memo").objects.get()
     assert m.audience == "all" and m.created_by_id == u.pk and m.types == []
+    apps.get_model("duty", "Memo").objects.create(board_id=it.pk, scope="day", date=date(2026, 12, 9), text="같은 날 둘째")
+    # 같은 날 메모가 둘이어도 IntegrityError 가 아니라 '백업' 안내로 막혀야 한다(거부 작업이 먼저 돈다)
     with pytest.raises(RuntimeError, match="백업"):
         _migrate(BEFORE_32)
     apps.get_model("duty", "Memo").objects.all().delete()
@@ -215,9 +217,9 @@ def refuse_reverse(apps, schema_editor):
 ```
 
 `operations` 순서:
-- 맨 앞에 `migrations.RunPython(migrations.RunPython.noop, refuse_reverse)` 를 둔다. 되돌릴 때는 맨 마지막에 돌아 제약을 되살리기 전에 막는다.
 - 생성된 스키마 작업들.
 - 그 뒤에 `migrations.RunPython(backfill, migrations.RunPython.noop)`.
+- **맨 끝**에 `migrations.RunPython(migrations.RunPython.noop, refuse_reverse)`. 되돌릴 때는 작업이 역순으로 돌아 이것이 **가장 먼저** 돈다(0019 와 같은 자리). 옛 유일 제약을 되살리다 IntegrityError 가 나기 전에 막는다.
 
 - [ ] **Step 5: 통과 확인**
 
@@ -324,6 +326,13 @@ def test_pick_hides_from_admin_not_matching_but_author_reads(people, it_board):
     assert memos.can_read(people["boss"], m) and not memos.can_edit(people["boss"], m)  # 슈퍼유저는 읽기만(관리 그룹 밖)
 
 
+def test_inactive_reads_nothing(people, it_board):
+    m = _mk(people["admin"], it_board, "pick", depts=["MEMS"], types=["개발자"])
+    User.objects.filter(pk=people["dev"].pk).update(is_active=False)
+    people["dev"].refresh_from_db()
+    assert not memos.can_read(people["dev"], m)
+
+
 def test_pick_requires_same_board(people, it_board, ops_board):
     """부서가 다른 근무표로 옮겨졌으면 못 읽는다(부서 id 만 보지 않는다)."""
     m = _mk(people["admin"], it_board, "pick", depts=["MEMS"], types=["개발자"])
@@ -354,6 +363,10 @@ def test_no_work_rules(people, it_board):
     m = _mk(people["admin"], it_board, "admins", text="비공개")
     with pytest.raises(DutyError, match="근무 없음은 전체 공개"):  # 범위 있는 메모에 켜면 조용히 공개하지 않고 막는다
         memos.update(people["admin"], it_board, "day", D, m.pk, "비공개", no_work=True, audience="admins")
+    Memo.objects.filter(no_work=True).delete()
+    with pytest.raises(DutyError, match="범위를 정한 메모에는 근무 없음"):  # 범위를 all 로 바꿔 보내도
+        memos.update(people["admin"], it_board, "day", D, m.pk, "비공개", no_work=True, audience="all")
+    assert Memo.objects.get(pk=m.pk).audience == "admins"
 
 
 @pytest.mark.parametrize("depts,types", [([], ["개발자"]), (["MEMS"], []), (["OPS"], ["개발자"]), (["MEMS"], ["사장"])])
@@ -368,8 +381,9 @@ def test_editable_scopes_memo_id(people, it_board, ops_board):
         memos.editable(people["admin"], it_board, "day", date(2026, 12, 10), m.pk)  # 다른 날짜
     with pytest.raises(PermissionDenied):
         memos.editable(people["admin"], it_board, "week", D, m.pk)  # 다른 범위
-    with pytest.raises(PermissionDenied):
-        memos.editable(people["admin"], it_board, "day", D, "abc")
+    for bad in ("abc", "²", "9" * 40, "", None):
+        with pytest.raises(PermissionDenied):
+            memos.editable(people["admin"], it_board, "day", D, bad)
     hidden = _mk(people["admin"], it_board, "pick", depts=["MEMS"], types=["개발자"])
     Memo.objects.filter(pk=hidden.pk).update(created_by=None)  # 쓴 사람 예외를 없애 관리자(부서 없음)가 못 읽게
     with pytest.raises(PermissionDenied):
@@ -440,6 +454,8 @@ def _reader(user, board):
     """user 가 board 의 메모를 읽을 수 있는지 보는 함수(관리자 여부는 한 번만 묻는다)."""
     if user is None:
         raise ValueError("메모 읽기에는 사용자가 필요합니다.")
+    if not user.is_active:  # 퇴사자는 로그인도 못 하지만, 규칙 함수도 닫아 둔다
+        return lambda m: False
     admin = perms.is_board_admin(user, board)
     dept = user.department if user.department_id and user.department.board_id == board.pk else None
 
@@ -485,9 +501,10 @@ def no_work_days(board, start: date, end: date) -> set[date]:
 
 def editable(user, board, scope: str, d: date, memo_id) -> Memo:
     """그 근무표·범위·날짜의 메모이고 내가 고칠 수 있어야 한다(아니면 PermissionDenied, 뷰는 404)."""
-    if scope not in Memo.Scope.values or not str(memo_id).isdigit():
+    raw = str(memo_id or "")
+    if scope not in Memo.Scope.values or not (raw.isascii() and raw.isdigit() and len(raw) <= 18):  # "²"·아주 긴 수는 500 대신 404
         raise PermissionDenied("고칠 수 없는 메모입니다.")
-    m = (Memo.objects.filter(pk=int(memo_id), board=board, scope=scope, date=normalize(scope, d))
+    m = (Memo.objects.filter(pk=int(raw), board=board, scope=scope, date=normalize(scope, d))
          .prefetch_related("depts").first())
     if m is None or not can_edit(user, m):
         raise PermissionDenied("고칠 수 없는 메모입니다.")
@@ -549,6 +566,8 @@ def update(user, board, scope: str, d: date, memo_id, text: str, *, no_work=Fals
     """그 메모를 고친다. 글이 비고 근무 없음도 아니면 그 메모만 지우고 (None, 0)."""
     _require_admin(user, board)
     m = editable(user, board, scope, d, memo_id)
+    if no_work and not m.no_work and m.audience != ALL:  # 보낸 범위가 all 이어도: 숨기던 글을 조용히 공개하지 않는다
+        raise DutyError("범위를 정한 메모에는 근무 없음을 켤 수 없습니다. 새 메모로 쓰세요.")
     text, dept_rows, types = _clean(board, m.scope, m.date, text, no_work, audience, depts, types)
     if not text and not no_work:
         m.delete()
@@ -589,7 +608,7 @@ def no_work_reasons(period: Period) -> dict[date, str]:
 
 - [ ] **Step 5: 기존 테스트 옮기기**
 
-`grep -rn "memos\.\(save\|delete\|for_range\)" tests` 로 나온 곳을 새 API 로 바꾼다.
+`grep -rn "memos\.\(save\|delete\|for_range\)\|memo_notice\.recipients" tests` 로 나온 곳을 새 API 로 바꾼다. 적어도 이 파일들이다: `tests/test_memos.py`, `test_memo_guards.py`, `test_admin_guardrails.py`(32~55줄), `test_reasons.py`(223줄 부근), `test_views_roster.py`(404~405줄 부근), `test_skip_days.py`, `test_memo_notice.py`(Task 3), `test_views_memos.py`·`test_roster_multi.py`·`test_board_pick.py`(Task 4).
 - `memos.save(u, b, scope, d, text, …)`:
   - 새로 다는 뜻이면 `memos.create(u, b, scope, d, text, …)`.
   - 같은 메모를 덮어쓰던 테스트는 먼저 `m, _ = memos.create(…)` 후 `memos.update(u, b, scope, d, m.pk, text, …)`.
@@ -630,6 +649,7 @@ git commit -m "feat: 메모 서비스 — 읽기 범위 검사(can_read)·여러
 - [ ] **Step 1: 실패하는 테스트**
 
 `tests/test_memo_notice.py`:
+- import 줄에 `Department`·`User` 를 더한다(`from duty.models import Board, Department, Memo, PushAlarmSubscription, TelegramAlarmProfile, User`).
 - 파일 안의 `memos.save` 호출을 `memos.create`/`update` 로 바꾼다(Task 2 Step 5 규칙).
 - `memo_notice.recipients(board, writer)` 호출을 `recipients(memo, writer)` 로 바꾼다.
 - 끝에 아래를 더한다.
@@ -638,12 +658,15 @@ git commit -m "feat: 메모 서비스 — 읽기 범위 검사(can_read)·여러
 def test_recipients_follow_audience(world, it_board, make_member):
     a, b, admin, sent = world  # a=가(MEMS 개발자), b=나(MEMS 개발자), admin=IT 관리자(부서 없음)
     staff = make_member("직원다", type="직원", user=True)
+    a.groups.add(it_board.admin_group)  # a 도 관리자
     m, _ = memos.create(admin, it_board, "day", D, "관리자끼리", audience="admins")
-    assert list(memo_notice.recipients(m, a)) == [admin]  # 부서 없는 관리자도 받는다, 쓴 사람(a)은 빠진다
+    assert list(memo_notice.recipients(m, admin)) == [a]  # 이번에 쓴 admin(관리 그룹)은 빠진다
+    assert list(memo_notice.recipients(m, a)) == [admin]  # 부서 없는 관리자도 받는다
     m2, _ = memos.create(admin, it_board, "day", D, "직원만", audience="pick", depts=["MEMS"], types=["직원"])
     assert list(memo_notice.recipients(m2, admin)) == [staff]
     m3, _ = memos.create(admin, it_board, "day", D, "모두")
     assert set(memo_notice.recipients(m3, admin)) == {a, b, staff}  # 전체 공개 = 그 근무표 재직자(지금과 같음)
+    assert set(memo_notice.recipients(m3, b)) == {a, staff}  # 범위 안의 작성자는 빠진다
 
 
 def test_admin_on_other_board_gets_board_link(world, it_board, ops_board, make_member):
@@ -747,7 +770,8 @@ def seen(make_member, admin_user, it_board, fixed_today):
     staff = make_member("직원나", type="직원", user=True)
     memo_svc.create(admin_user, it_board, "day", DD, "모두 보는 글")
     memo_svc.create(admin_user, it_board, "day", DD, "관리자 비밀", audience="admins")
-    memo_svc.create(admin_user, it_board, "day", DD, "개발자만 글", audience="pick", depts=["MEMS"], types=["개발자"])
+    m, _ = memo_svc.create(admin_user, it_board, "day", DD, "개발자만 글", audience="pick", depts=["MEMS"], types=["개발자"])
+    Memo.objects.filter(pk=m.pk).update(created_by=None)  # 쓴 사람 예외를 없애 '관리자라도 범위 밖이면 못 본다'를 시험
     memo_svc.create(admin_user, it_board, "week", DD, "주 관리자 글", audience="admins")
     return dev, staff, admin_user
 
@@ -802,8 +826,7 @@ def test_popup_lists_edits_and_creates(seen, client, it_board):
 def test_popup_rejects_foreign_memo_ids(seen, client, it_board):
     dev, staff, admin = seen
     client.force_login(admin)
-    hidden = Memo.objects.get(text="개발자만 글")
-    Memo.objects.filter(pk=hidden.pk).update(created_by=None)
+    hidden = Memo.objects.get(text="개발자만 글")  # seen 이 이미 created_by=None 으로 둠
     r = client.post("/memo/day/2026-11-18/", {"memo_id": hidden.pk, "delete": "1", "next": "/"})
     assert r.status_code == 404 and Memo.objects.filter(pk=hidden.pk).exists()
     other_day = Memo.objects.get(text="모두 보는 글").pk
@@ -939,7 +962,7 @@ def memo(request, scope, d):
 
 - [ ] **Step 4: 템플릿**
 
-`duty/templates/duty/_memo_tag.html` (새):
+`duty/templates/duty/_memo_tag.html` (새, **파일 끝 줄바꿈 없이** 저장: `printf '%s' '…' > 파일`. 줄바꿈이 있으면 `<p class="memo">글\n</p>` 가 되어 기존 정확 일치 테스트·스냅샷이 깨진다):
 
 ```html
 {% with t=m.audience_label %}{% if t %} <small class="memo-tag">{{ t }}</small>{% endif %}{% endwith %}
@@ -953,7 +976,7 @@ def memo(request, scope, d):
 ```
 
 `day.html`:
-- `{% if p.note and not p.note.no_work %}<p class="memo">{{ p.note.text|linebreaksbr }}</p>{% endif %}` 가 두 군데 있다(11·19번째 줄). 둘 다 아래로 바꾼다.
+- `{% if p.note and not p.note.no_work %}<p class="memo">{{ p.note.text|linebreaksbr }}</p>{% endif %}` 가 두 군데 있다(11·19번째 줄). 둘 다 그 `{% if %}…{% endif %}` 부분만 아래로 바꾼다. **19번째 줄 끝의 두 번째 `{% endif %}` 는 18번째 줄 `{% if multi %}` 를 닫는 것이니 남긴다.**
 
 ```html
 {% for m in p.notes %}<p class="memo">{{ m.text|linebreaksbr }}{% include "duty/_memo_tag.html" %}</p>{% endfor %}
@@ -994,7 +1017,7 @@ def memo(request, scope, d):
       <small>고른 부서이면서 고른 구분인 사람만 봅니다. 관리자라도 해당하지 않으면 못 봅니다(슈퍼유저와 쓴 사람은 늘 봅니다).</small>
     </div>
   </fieldset>
-  {% if scope == "day" and d.weekday < 5 %}{% if m.no_work or not has_no_work %}<label><input type="checkbox" name="no_work" value="1" data-affected="{% if m.no_work %}0{% else %}{{ affected }}{% endif %}"{% if m.no_work %} checked{% endif %}> <span>근무 없음 <small>(그날 근무를 지우고 칸 맨 위에 이 글을 보입니다. 근무 없음은 모두에게 보입니다)</small></span></label>{% endif %}{% endif %}
+  {% if scope == "day" and d.weekday < 5 %}{% if m.no_work or not has_no_work %}{% if not m or m.audience == "all" %}<label><input type="checkbox" name="no_work" value="1" data-affected="{% if m.no_work %}0{% else %}{{ affected }}{% endif %}"{% if m.no_work %} checked{% endif %}> <span>근무 없음 <small>(그날 근무를 지우고 칸 맨 위에 이 글을 보입니다. 근무 없음은 모두에게 보입니다. 전체 공개일 때만 켤 수 있습니다)</small></span></label>{% endif %}{% endif %}{% endif %}
   {% if notify_on %}<label><input type="checkbox" name="notify" value="1" checked> <span>알림 보내기 <small>(이 메모를 읽을 수 있는 이 근무표 사람에게 텔레그램·푸시로 보냅니다. 오타만 고칠 때는 끄세요)</small></span></label>{% endif %}
   <button>저장</button>
 </form>
@@ -1017,20 +1040,13 @@ def memo(request, scope, d):
 <details class="memo-new" open><summary>새 메모</summary>{% include "duty/_memo_edit.html" with m=None %}</details>
 <script>
   // 근무 없음은 그날 근무를 지운다: 사람이 있으면 한 번 더 묻고 본 인원수를 confirm 으로 보낸다(서비스는 지금 인원수와 다르면 막는다)
-  // 근무 없음은 전체 공개만: 켜면 읽을 사람을 '전체 공개'로 바꾸고 잠근다(서버도 막는다)
+  // 근무 없음은 전체 공개만: 범위를 자동으로 바꾸지 않는다(서버가 막고 오류를 보인다). 범위를 정한 메모에는 칸이 없다
   window.memoConfirm = window.memoConfirm || (f => {
     const nw = f.elements.no_work, n = nw ? Number(nw.dataset.affected) : 0;
     if (!nw || !nw.checked || !n) return true;
     if (!confirm(n + "명의 근무가 지워집니다.\n되돌릴 수 없습니다(메모를 지우거나 근무 없음을 꺼도 지운 근무는 돌아오지 않습니다).\n저장할까요?")) return false;
     f.elements.confirm.value = n;
     return true;
-  });
-  document.querySelectorAll("#dlg-body form.memo-edit").forEach(f => {
-    const nw = f.elements.no_work;
-    const lock = () => f.querySelectorAll('input[name=audience]').forEach(r => {
-      if (nw && nw.checked) { r.checked = r.value === "all"; r.disabled = r.value !== "all"; } else r.disabled = false;
-    });
-    if (nw) { nw.addEventListener("change", lock); lock(); }
   });
 </script>
 ```
