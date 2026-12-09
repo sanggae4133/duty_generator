@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from django.utils import timezone
 
-from duty.models import Board, Memo, PushAlarmSubscription, TelegramAlarmProfile
+from duty.models import Board, Department, Memo, PushAlarmSubscription, TelegramAlarmProfile, User
 from duty.services import alarm_settings, board_settings, memo_notice, memos
 
 D = date(2026, 11, 10)
@@ -34,7 +34,7 @@ def tick():
 
 def test_board_on_notifies_all_members_once(world, it_board):
     a, b, admin, sent = world
-    memos.save(admin, it_board, "day", D, "점검 있음")
+    memos.create(admin, it_board, "day", D, "점검 있음")
     assert tick() == 2
     assert sorted(c for c, _ in sent) == ["11", "22"]  # 그 근무표 사람 모두, 쓴 사람(관리자)은 빼고
     assert "[메모] IT 당번표 · 11/10(화)" in sent[0][1] and "점검 있음" in sent[0][1] and "쓴 사람: 관리자" in sent[0][1]
@@ -45,7 +45,7 @@ def test_board_on_notifies_all_members_once(world, it_board):
 def test_board_off_sends_nothing(world, it_board):
     _, _, admin, sent = world
     Board.objects.filter(pk=it_board.pk).update(notify_memos=False)
-    memos.save(admin, it_board, "day", D, "점검 있음")
+    memos.create(admin, it_board, "day", D, "점검 있음")
     assert tick() == 0 and sent == [] and not Memo.objects.filter(notice_pending=True).exists()
 
 
@@ -53,7 +53,7 @@ def test_full_memo_text_in_telegram_and_push(world, it_board):
     a, _, admin, sent = world
     sub = PushAlarmSubscription.objects.create(user=a, endpoint="https://fcm.googleapis.com/x", p256dh="p", auth="a")
     text = "\n".join(f"{i}번째 줄 공지 내용입니다" for i in range(1, 40))[:500]  # 메모 최대 500자
-    memos.save(admin, it_board, "week", D, text)
+    memos.create(admin, it_board, "week", D, text)
     tick()
     got = dict(sent)
     assert text in got["11"] and text in got[f"push:{sub.pk}"]  # 자르지 않는다
@@ -62,12 +62,12 @@ def test_full_memo_text_in_telegram_and_push(world, it_board):
 
 def test_edit_notifies_but_same_text_does_not(world, it_board):
     _, _, admin, sent = world
-    memos.save(admin, it_board, "week", D, "주 메모")
+    m, _ = memos.create(admin, it_board, "week", D, "주 메모")
     tick()
     sent.clear()
-    memos.save(admin, it_board, "week", D, "주 메모")  # 그대로 저장: 알림 없음
+    memos.update(admin, it_board, "week", D, m.pk, "주 메모")  # 그대로 저장: 알림 없음
     assert tick() == 0
-    memos.save(admin, it_board, "week", D, "주 메모 고침")
+    memos.update(admin, it_board, "week", D, m.pk, "주 메모 고침")
     tick()
     assert len(sent) == 2 and "주 메모 고침" in sent[0][1]
 
@@ -76,9 +76,9 @@ def test_other_board_members_and_stale_rows_skipped(world, ops_board, it_board):
     _, _, admin, sent = world
     Board.objects.filter(pk=ops_board.pk).update(notify_memos=True)
     ops_board.admin_group.user_set.add(admin)
-    memos.save(admin, ops_board, "month", D, "운영 달 메모")  # 가·나는 IT 소속
+    memos.create(admin, ops_board, "month", D, "운영 달 메모")  # 가·나는 IT 소속
     assert tick() == 0
-    memos.save(admin, it_board, "day", D, "오래된 메모")
+    memos.create(admin, it_board, "day", D, "오래된 메모")
     Memo.objects.filter(text="오래된 메모").update(edited_at=NOW - timedelta(days=2))  # 작업자가 오래 꺼져 있었다
     assert tick() == 0 and not Memo.objects.filter(notice_pending=True).exists()
 
@@ -87,8 +87,8 @@ def test_weekend_memo_cannot_be_no_work(world, it_board):
     from duty.errors import DutyError
     _, _, admin, _ = world
     with pytest.raises(DutyError):
-        memos.save(admin, it_board, "day", date(2026, 11, 14), "", no_work=True)
-    memos.save(admin, it_board, "day", date(2026, 11, 14), "주말 출근")  # 글만은 된다
+        memos.create(admin, it_board, "day", date(2026, 11, 14), "", no_work=True)
+    memos.create(admin, it_board, "day", date(2026, 11, 14), "주말 출근")  # 글만은 된다
 
 
 def test_admin_toggles_on_board_settings(client, world, it_board):
@@ -109,3 +109,33 @@ def test_alarms_page_shows_board_setting_not_switch(client, world, it_board):
     client.force_login(a)
     body = client.get("/alarms/").content.decode()
     assert "/alarms/memos/" not in body and "메모 알림: 켜짐" in body
+
+
+def test_recipients_follow_audience(world, it_board, make_member):
+    a, b, admin, sent = world  # a=가(MEMS 개발자), b=나(MEMS 개발자), admin=IT 관리자(부서 없음)
+    staff = make_member("직원다", type="직원", user=True)
+    a.groups.add(it_board.admin_group)  # a 도 관리자
+    m, _ = memos.create(admin, it_board, "day", D, "관리자끼리", audience="admins")
+    assert list(memo_notice.recipients(m, admin)) == [a]  # 이번에 쓴 admin(관리 그룹)은 빠진다
+    assert list(memo_notice.recipients(m, a)) == [admin]  # 부서 없는 관리자도 받는다
+    m2, _ = memos.create(admin, it_board, "day", D, "직원만", audience="pick", depts=["MEMS"], types=["직원"])
+    assert list(memo_notice.recipients(m2, admin)) == [staff]
+    m3, _ = memos.create(admin, it_board, "day", D, "모두")
+    assert set(memo_notice.recipients(m3, admin)) == {a, b, staff}  # 전체 공개 = 그 근무표 재직자(지금과 같음)
+    assert set(memo_notice.recipients(m3, b)) == {a, staff}  # 범위 안의 작성자는 빠진다
+
+
+def test_admin_on_other_board_gets_board_link(world, it_board, ops_board, make_member, monkeypatch):
+    a, b, admin, sent = world
+    links = []  # 텔레그램 본문에는 링크가 없다(푸시 url 로만 실린다) — send_to_user 에 넘기는 링크를 본다
+    real = memo_notice.send_to_user
+    monkeypatch.setattr(memo_notice, "send_to_user",
+                        lambda conf, u, title, text, link: links.append((u.username, link)) or real(conf, u, title, text, link))
+    ops_admin = User.objects.create_user("OPS009", password="unused-Pw-123", name="운영관리",
+                                         department=Department.objects.get(code="OPS"), type="직원")
+    ops_admin.groups.add(it_board.admin_group)
+    TelegramAlarmProfile.objects.create(user=ops_admin, chat_id="55", verified_at=NOW)
+    memos.create(admin, it_board, "day", D, "관리자끼리", audience="admins")
+    memo_notice.tick(NOW)
+    assert [x for x in sent if x[0] == "55"]  # 받았다
+    assert links == [("OPS009", "/day/2026-11-10/?board=it")]
