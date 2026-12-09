@@ -41,7 +41,8 @@ cp .env.example .env                       # 견본이 개발 PC 값이라 그�
 | [docs/PRINCIPLES.md](docs/PRINCIPLES.md) | 설계 철학, 기술 선택의 이유, 결정 기록 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 구조와 도메인 규칙: 코드 지도, 데이터, 회차, 근무 변경, 알림, 캘린더, 화면 디자인 |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | 운영: 설치, 업그레이드·롤백, 백업·복원, 로그·장애 알림, 알림 설정, 데이터 보기 |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 개발: 환경, 테스트, 작업 방식, 사용법 영상 다시 만들기, 의존성 고정 |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 개발: 환경, 테스트, 작업 방식, 기여 PR 검토, 사용법 영상 다시 만들기, 의존성 고정 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 기여하기: 포크 → 브랜치 → (Claude 와) 고치기 → PR → 검토·합침 |
 
 ## 폴더
 
@@ -49,7 +50,8 @@ cp .env.example .env                       # 견본이 개발 PC 값이라 그�
 config/        Django 설정(.env 를 읽는다)·URL
 duty/          앱 본체: 모델·서비스·화면·관리 명령·템플릿·정적 파일·사용법 영상
 tests/         pytest
-deploy/        systemd 유닛 두 개(웹·작업자)
+deploy/        systemd 유닛 두 개(웹·작업자)와 nginx 설정
+.github/       PR 양식·테스트 CI(GitHub Actions)
 tools/         개발용 도구(사용법 영상 녹화)
 docs/          문서
 .env.example   설정 견본(.env 로 복사, git 에 올리지 않음)

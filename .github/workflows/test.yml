@@ -1,0 +1,22 @@
+# PR·main 마다 전체 테스트. 포크 PR 코드는 관리자 PC 가 아니라 여기(GitHub 격리 환경, 읽기 전용 토큰, 비밀값 없음)에서 돈다.
+# pull_request_target 으로 바꾸지 않는다(포크 코드에 쓰기 토큰·비밀값이 넘어간다).
+name: test
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.lock -r requirements-dev.txt
+      - run: pytest -W error -q
