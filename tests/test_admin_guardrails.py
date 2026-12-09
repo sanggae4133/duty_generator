@@ -25,7 +25,7 @@ def test_memo_form_says_who_gets_notice(admin_client_ok, make_member, it_board):
     assert "알림" not in admin_client_ok.get("/memo/day/2026-11-18/").content.decode()  # 메모 알림이 꺼져 있으면 안내 없음
     Board.objects.filter(pk=it_board.pk).update(notify_memos=True)
     body = admin_client_ok.get("/memo/day/2026-11-18/").content.decode()
-    assert "2명에게 텔레그램·푸시로 보냅니다" in body and 'name="notify"' in body
+    assert "읽을 수 있는 이 근무표 사람에게 텔레그램·푸시로 보냅니다" in body and 'name="notify"' in body
 
 
 def test_memo_save_without_notice(admin_user, it_board):
@@ -42,9 +42,9 @@ def test_memo_save_without_notice(admin_user, it_board):
 def test_memo_post_without_notify_box(admin_client_ok, it_board):
     Board.objects.filter(pk=it_board.pk).update(notify_memos=True)
     admin_client_ok.post("/memo/day/2026-11-18/", {"text": "x"})  # 체크 해제 = 보내지 않음
-    assert not Memo.objects.get().notice_pending
-    admin_client_ok.post("/memo/day/2026-11-18/", {"text": "y", "notify": "1"})
-    assert Memo.objects.get().notice_pending
+    assert not Memo.objects.get(text="x").notice_pending
+    admin_client_ok.post("/memo/day/2026-11-18/", {"text": "y", "notify": "1"})  # 같은 날에 새 메모가 더 생긴다
+    assert Memo.objects.get(text="y").notice_pending
 
 
 def test_past_memo_is_not_notified(admin_user, make_member, it_board, monkeypatch):

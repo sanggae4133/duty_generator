@@ -3,6 +3,7 @@ from urllib.parse import quote, urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -262,7 +263,8 @@ def roster(request):
             "edit_past": perms.can_edit(request.user, b, today - timedelta(days=1)),
             "edit_now": perms.can_edit(request.user, b, today),
             "by_date": {x.date: x for x in published_days(b, first_day, last_day)},
-            "notes": memos.for_range(b, first_day, last_day),  # 메모는 회차가 아니라 (근무표, 날짜)에 붙는다
+            "notes": memos.for_range(b, first_day, last_day, request.user),  # 내가 읽을 수 있는 일반 메모만(목록)
+            "no_work": memos.no_work_memos(b, first_day, last_day),  # 근무 없음은 모두에게 공개
             "meta": {"name": b.name if multi else "", "code": b.code, "bq": bq, "bqa": bqa, "memo_admin": admin,
                      "view_only": b != boards.board_of(request.user) and not admin},
         }
@@ -283,8 +285,8 @@ def roster(request):
 
     def section(p: dict, d: date, other: bool) -> dict:
         found, defs, flt = p["by_date"].get(d), p["defs"], p["filter"]
-        note = p["notes"]["day"].get(d)
-        no_work = bool(note and note.no_work)
+        nw = p["no_work"].get(d)
+        no_work = nw is not None
         cells, here = {}, []
         for x in display_order(defs):
             why = _why(found, x.key)
@@ -304,9 +306,9 @@ def roster(request):
         if any(c["key"] in here for c in duty):
             my_shifts.append({"k": SLOT_GROUP if flt else "", "label": "관제"})
         return {
-            **p["meta"], "memo": note.text if note else "", "no_work": no_work, "empty": found is None,
+            **p["meta"], "memos": p["notes"]["day"].get(d, []), "no_work": no_work, "no_work_text": nw.text if nw else "", "empty": found is None,
             "weekend": d.weekday() >= 5, "filter": flt,
-            "week_memo": p["notes"]["week"].get(d),  # 월요일 칸에만 붙는다(week.0 = 그 주 월요일)
+            "week_memos": p["notes"]["week"].get(d, []),  # 월요일 칸에만 붙는다(week.0 = 그 주 월요일)
             # 근무 없음 날은 글 아래에 넣은 사람이 있을 때만 칸을 그린다(넣기는 하루 화면에서)
             "covered": no_work and not any(c["n"] for c in cells.values()),  # 지운 사람(취소선)만 있으면 덮는다
             "edit": (p["edit_past"] if d < today else p["edit_now"]) and not other and found is not None,  # 배포된 근무표가 있는 날만
@@ -324,12 +326,12 @@ def roster(request):
         return {
             "date": d, "is_today": d == today, "other": other, "holiday": closed.get(d, ""), "sections": secs,
             "weekend": weekend, "my": my, "label": f"{d.month}월 {d.day}일 ({DAY_LABELS[d.weekday()]})",
-            "has_memo": any(s["memo"] for s in secs),
+            "has_memo": any(s["memos"] or s["no_work_text"] for s in secs),
             # 휴대폰 주간: 주말은 메모·휴장일이 있거나 메모를 쓸 수 있을 때만 카드로
-            "we_empty": weekend and not closed.get(d) and not any(s["memo"] or s["memo_admin"] for s in secs),
+            "we_empty": weekend and not closed.get(d) and not any(s["memos"] or s["no_work_text"] or s["memo_admin"] for s in secs),
             # 팝업이 돌아올 주소. 둘 이상이면 그 날짜 칸으로(계획 4번)
             "nq": quote(page_next + (f"#d-{d.isoformat()}" if multi else "")),
-            "wm_row": any(s["week_memo"] or s["memo_admin"] for s in secs),  # 월간: 그 주 메모 줄
+            "wm_row": any(s["week_memos"] or s["memo_admin"] for s in secs),  # 월간: 그 주 메모 줄
         }
 
     days = [[day_info(d) for d in w] for w in weeks]
@@ -350,7 +352,7 @@ def roster(request):
         "weeks": days, "export": export,
         "my_days": sum(1 for w in days for d in w if d["my"] and not d["other"]) if view == "month" and request.user.department_id else None,  # 근무표에 없는 계정은 표시 안 함  # 스케줄 체크를 따르는 값은 roster.js 가 다시 센다
         "dim_default": request.user.department_id is not None,  # 근무표에 든 사람만 '다른 사람 흐리게'가 처음부터 켜짐
-        "month_memos": [{"date": m, "memo": p["notes"]["month"].get(m), "p": p["meta"]} for m in months for p in parts],
+        "month_memos": [{"date": m, "memos": p["notes"]["month"].get(m, []), "p": p["meta"]} for m in months for p in parts],
     }
     ctx.update(_filter_ctx(fboard, parts[chosen.index(fboard)]["defs"], depts, types, shifts, history, has_home, pref["dims"]))
     return render(request, "duty/roster.html", ctx)
@@ -423,8 +425,9 @@ def _day_part(request, board: Board, d: date, home, multi: bool, page_next: str,
     depts, types, shifts = flt
     defs = boards.defs(board)
     found = find_day(board, d)
-    note = memos.for_range(board, d, d)["day"].get(d)
-    history = history and not (note and note.no_work)  # 근무 없음으로 지운 사람(취소선)은 글이 대신한다
+    notes = memos.for_range(board, d, d, request.user)["day"].get(d, [])
+    nw = memos.no_work_memos(board, d, d).get(d)
+    history = history and nw is None  # 근무 없음으로 지운 사람(취소선)은 글이 대신한다
     admin = perms.is_board_admin(request.user, board)
     members = _active_members(board, depts, types)
     keep, shown = _keeper(depts, types), _shown(shifts)
@@ -442,7 +445,7 @@ def _day_part(request, board: Board, d: date, home, multi: bool, page_next: str,
             sections.append(ctx)
     return {"name": board.name, "code": board.code, "defs": defs, "bq": bq, "bqa": "&" + bq[1:] if bq else "",
             "memo_admin": admin, "view_only": board != boards.board_of(request.user) and not admin,
-            "found": found, "note": note, "editable": perms.can_edit(request.user, board, d),
+            "found": found, "notes": notes, "no_work_note": nw, "editable": perms.can_edit(request.user, board, d),
             "sections": sections}
 
 
@@ -471,7 +474,7 @@ def day(request, d):
 
 @login_required
 def memo(request, scope, d):
-    """[메모] 팝업(근무 변경 창과 같은 방식). 근무표 관리 그룹만."""
+    """[메모] 팝업(근무 변경 창과 같은 방식). 근무표 관리 그룹만. 그날 내가 고칠 수 있는 메모 목록 + 새 메모."""
     board = _board(request)
     if scope not in Memo.Scope.values or not perms.is_board_admin(request.user, board):
         raise Http404
@@ -479,26 +482,39 @@ def memo(request, scope, d):
     d = memos.normalize(scope, d)
     fallback = (reverse("day", args=[d]) if scope == Memo.Scope.DAY else reverse("roster")) + bq
     if request.method == "POST":
+        mid, text = request.POST.get("memo_id") or None, request.POST.get("text", "")
+        kw = {"no_work": bool(request.POST.get("no_work")), "audience": request.POST.get("audience") or Memo.Audience.ALL,
+              "depts": request.POST.getlist("depts"), "types": request.POST.getlist("types"),
+              "confirm": int_param(request.POST.get("confirm")), "notify": bool(request.POST.get("notify"))}
         try:
-            if request.POST.get("delete"):
-                memos.delete(request.user, board, scope, d)
+            if mid and request.POST.get("delete"):
+                memos.delete(request.user, board, scope, d, mid)
                 msg = "메모를 지웠습니다."
             else:
-                cleared = memos.save(request.user, board, scope, d, request.POST.get("text", ""),
-                                     no_work=bool(request.POST.get("no_work")), confirm=int_param(request.POST.get("confirm")),
-                                     notify=bool(request.POST.get("notify")))
-                msg = f"메모를 저장했습니다. {cleared}명의 근무를 지웠습니다." if cleared else "메모를 저장했습니다."
+                m, cleared = (memos.update(request.user, board, scope, d, mid, text, **kw) if mid
+                              else memos.create(request.user, board, scope, d, text, **kw))
+                msg = "메모를 지웠습니다." if m is None else "메모를 저장했습니다."
+                if cleared:
+                    msg += f" {cleared}명의 근무를 지웠습니다."
+                if m is not None and m.notice_pending and board.notify_memos:
+                    msg += f" {memo_notice.recipients(m, request.user).count()}명에게 알림을 보냅니다."
+        except PermissionDenied:
+            raise Http404
         except DutyError as e:
             messages.error(request, str(e))
         else:
             messages.success(request, prefix + msg)
         return redirect(safe_next(request, fallback))
+    items = memos.for_range(board, d, d, request.user)[scope].get(d, [])  # 관리자에게는 읽을 수 있음 = 고칠 수 있음
+    nw = memos.no_work_memos(board, d, d).get(d) if scope == Memo.Scope.DAY else None
     return render(request, "duty/_memo_form.html", {
-        "scope": scope, "d": d, "memo": memos.for_range(board, d, d)[scope].get(d), "next": safe_next(request, fallback),
+        "scope": scope, "d": d, "items": ([nw] if nw else []) + items, "has_no_work": nw is not None,
+        "next": safe_next(request, fallback), "bq": bq,
         "title": prefix + {"day": f"{d:%Y-%m-%d} 메모", "week": f"{d.month}/{d.day} 주 메모", "month": f"{d.year}년 {d.month}월 메모"}[scope],
-        "affected": memos.affected(board, d) if scope == Memo.Scope.DAY and not memos.no_work_days(board, d, d) else 0,
-        "bq": bq,  # 이미 근무 없음인 날은 다시 비우지 않는다(memos.save)
-        "notice_to": memo_notice.recipients(board, request.user).count() if board.notify_memos else None,
+        "affected": memos.affected(board, d) if scope == Memo.Scope.DAY and nw is None else 0,
+        "notify_on": board.notify_memos,
+        "audiences": Memo.Audience.choices, "depts": Department.objects.filter(board=board).order_by("order", "code"),
+        "types": memos.TYPES,
     })
 
 
@@ -559,7 +575,7 @@ def me(request):
     days = boards.owners(board, start, end) if ok else {}
     if days:  # 휴장일·근무 없음 날도 회색 줄로(근무 없는 보통 날은 뺀다)
         off = holidays.closed(start, max(days)) | {
-            d: m.text or "근무 없음" for d, m in memos.for_range(board, start, max(days))["day"].items() if m.no_work}
+            d: m.text or "근무 없음" for d, m in memos.no_work_memos(board, start, max(days)).items()}
         off = {d: why for d, why in off.items() if d in days and d not in rows}
     else:
         off = {}

@@ -268,3 +268,10 @@ table.roster th.we { color: var(--pico-muted-color); }
   .mday .line { display: flex; flex-wrap: wrap; gap: .1rem .6rem; }
   .mday a.cell { display: block; min-height: 2rem; text-decoration: none; color: inherit; }
 }
+
+/* 메모 읽기 범위 꼬리표·팝업(2026-12-09) */
+.memo-tag { font-size: .75em; padding: 0 .35em; margin-left: .3em; border-radius: .3em; border: 1px solid var(--memo-bar); opacity: .8; white-space: nowrap; }
+form.memo-edit fieldset.aud label { display: inline-flex; gap: .25em; margin-right: .8em; }
+form.memo-edit fieldset.aud .pick { display: none; margin-top: .3em; }
+form.memo-edit fieldset.aud:has(input[value=pick]:checked) .pick { display: block; }
+details.memo-item, details.memo-new { margin-bottom: .6rem; }
