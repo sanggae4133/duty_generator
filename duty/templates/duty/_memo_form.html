@@ -15,7 +15,7 @@
   // 근무 없음은 전체 공개만: 범위를 자동으로 바꾸지 않는다(서버가 막고 오류를 보인다). 범위를 정한 메모에는 칸이 없다
   window.memoConfirm = window.memoConfirm || (f => {
     const nw = f.elements.no_work, n = nw ? Number(nw.dataset.affected) : 0;
-    if (!nw || !nw.checked || !n) return true;
+    if (!nw || nw.offsetParent === null || !nw.checked || !n) return true;  // 숨겨진 칸(범위를 골라 CSS 로 숨김)은 묻지 않는다: 서버가 막는다
     if (!confirm(n + "명의 근무가 지워집니다.\n되돌릴 수 없습니다(메모를 지우거나 근무 없음을 꺼도 지운 근무는 돌아오지 않습니다).\n저장할까요?")) return false;
     f.elements.confirm.value = n;
     return true;

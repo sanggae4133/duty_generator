@@ -326,9 +326,9 @@ def roster(request):
         return {
             "date": d, "is_today": d == today, "other": other, "holiday": closed.get(d, ""), "sections": secs,
             "weekend": weekend, "my": my, "label": f"{d.month}월 {d.day}일 ({DAY_LABELS[d.weekday()]})",
-            "has_memo": any(s["memos"] or s["no_work_text"] for s in secs),
+            "has_memo": any(s["memos"] or s["no_work"] for s in secs),
             # 휴대폰 주간: 주말은 메모·휴장일이 있거나 메모를 쓸 수 있을 때만 카드로
-            "we_empty": weekend and not closed.get(d) and not any(s["memos"] or s["no_work_text"] or s["memo_admin"] for s in secs),
+            "we_empty": weekend and not closed.get(d) and not any(s["memos"] or s["no_work"] or s["memo_admin"] for s in secs),
             # 팝업이 돌아올 주소. 둘 이상이면 그 날짜 칸으로(계획 4번)
             "nq": quote(page_next + (f"#d-{d.isoformat()}" if multi else "")),
             "wm_row": any(s["week_memos"] or s["memo_admin"] for s in secs),  # 월간: 그 주 메모 줄

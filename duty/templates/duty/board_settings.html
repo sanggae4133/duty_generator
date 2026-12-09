@@ -144,7 +144,7 @@
   <form method="post" action="{{ here }}#notices" class="toggle">{% csrf_token %}<input type="hidden" name="do" value="memo_notice">
     <label><input type="checkbox" name="on" value="1" role="switch"{% if board.notify_memos %} checked{% endif %} onchange="this.form.requestSubmit()">
       <strong>메모 알림</strong></label>
-    <small>켜면 이 근무표에 날·주·달 메모(근무 없음 포함)를 새로 달거나 고칠 때, 메모 글 전체를 이 근무표 사람 모두에게 텔레그램·푸시로 보냅니다(쓴 사람 제외, 지우기는 알리지 않음).</small>
+    <small>켜면 이 근무표에 날·주·달 메모(근무 없음 포함)를 새로 달거나 고칠 때, 메모 글 전체를 그 메모를 읽을 수 있는 이 근무표 사람에게 텔레그램·푸시로 보냅니다(쓴 사람 제외, 지우기는 알리지 않음).</small>
     <noscript><button class="outline">저장</button></noscript>
   </form>
 </section>

@@ -1,6 +1,8 @@
 """메모 알림(근무표마다 관리자가 [근무표 설정]에서 켠다, Board.notify_memos): 관리자가 메모를 새로 달거나 고치면
 (memos.create·update 가 notice_pending 을 켠다) 작업자가 매분 보고 그 메모를 읽을 수 있는 사람(범위 안)에게 한 번 보낸다. 쓴 사람은 받지 않는다.
-지운 메모와 이미 지난 날짜의 메모(주·달은 끝 날 기준)는 알리지 않는다. 글은 자르지 않는다(메모는 500자까지)."""
+지운 메모와 이미 지난 날짜의 메모(주·달은 끝 날 기준)는 알리지 않는다. 글은 자르지 않는다(메모는 500자까지).
+보내기 전에 메모마다 (notice_pending, edited_at)가 읽은 때와 같을 때만 조건부로 가져가고(UPDATE), 가져간 뒤 다시 읽어 확인한다.
+그사이 관리자가 고쳤으면 건너뛴다: 새 알림 대기가 남아 다음 틱에 새 범위로 나간다. 보내는 몇 초 동안의 수정은 받아들인다(이미 나간 알림)."""
 import logging
 import calendar
 from datetime import date, timedelta
@@ -38,12 +40,18 @@ def _last_day(r) -> date:
 
 
 def tick(now) -> int:
-    rows = list(Memo.objects.filter(notice_pending=True).select_related("board", "edited_by").prefetch_related("depts").order_by("id"))
+    rows = list(Memo.objects.filter(notice_pending=True).order_by("id"))
     if not rows:
         return 0
-    Memo.objects.filter(pk__in=[r.pk for r in rows]).update(notice_pending=False)  # 먼저 표시: 최대 한 번
     conf, sent, today = alarm_settings.current(), 0, timezone.localdate(now)
-    for r in rows:
+    for r0 in rows:
+        # 먼저 가져간다(최대 한 번). 그사이 고쳐졌으면 0행 → 건너뛰고 새 버전은 다음 틱에
+        if not Memo.objects.filter(pk=r0.pk, notice_pending=True, edited_at=r0.edited_at).update(notice_pending=False):
+            continue
+        r = Memo.objects.select_related("board", "edited_by").prefetch_related("depts").get(pk=r0.pk)
+        if r.edited_at != r0.edited_at:  # 가져간 직후 또 고쳐졌다: 새 버전의 대기를 되살려 다음 틱에
+            Memo.objects.filter(pk=r.pk).update(notice_pending=True)
+            continue
         if not r.board.notify_memos or r.edited_at is None or r.edited_at < now - FRESH or _last_day(r) < today:
             continue
         by = (r.edited_by.name or r.edited_by.username) if r.edited_by else "-"

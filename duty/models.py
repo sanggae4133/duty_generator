@@ -61,7 +61,7 @@ class Board(models.Model):
     step_published = models.CharField("배포됨 이름", max_length=16, default="배포됨")
     admin_group = models.OneToOneField(Group, on_delete=models.PROTECT, related_name="admin_board",
                                        verbose_name="관리 그룹", editable=False)
-    # 메모 알림(공지): 근무표 관리자가 [근무표 설정]에서 켜면 메모를 새로 달거나 고칠 때 그 근무표 사람 모두에게 보낸다
+    # 메모 알림(공지): 근무표 관리자가 [근무표 설정]에서 켜면 메모를 새로 달거나 고칠 때 그 메모를 읽을 수 있는 그 근무표 사람에게 보낸다
     notify_memos = models.BooleanField("메모 알림", default=False)
 
     class Meta:
@@ -370,7 +370,7 @@ class MemoAudience(models.TextChoices):
 
 class Memo(models.Model):
     """메모(설계 4.8·6.5): 회차가 아니라 (근무표, 날짜)에 붙는다. (근무표, 범위, 날짜)에 여러 개. week = 그 주 월요일, month = 그 달 1일에 저장한다.
-    no_work(근무 없음)는 날 메모에만: 그날은 배정이 늘 비어 있고 근무 변경을 막는다(services/memos.create·update 가 배정을 지운다). 근무 없음은 하루 하나, 늘 전체 공개."""
+    no_work(근무 없음)는 날 메모에만: 켤 때 services/memos.create·update 가 그날 배정을 한 번 지운다. 그 뒤 근무 변경·넣기로 사람을 다시 넣을 수 있다. 근무 없음은 하루 하나, 늘 전체 공개."""
     Scope = MemoScope
     Audience = MemoAudience
 

@@ -1,9 +1,10 @@
 """메모(날·주·달)와 근무 없음(설계 4.8·6.5, 읽기 범위 2026-12-09-memo-audience).
 쓰기는 그 근무표 관리 그룹만, 읽기는 메모마다 audience 가 정한다. 근무 없음은 늘 전체 공개."""
+from contextlib import contextmanager
 from datetime import date, timedelta
 
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .. import perms
@@ -102,7 +103,7 @@ def for_range(board, start: date, end: date, user) -> dict[str, dict[date, list[
 
 def no_work_memos(board, start: date, end: date) -> dict[date, Memo]:
     """근무 없음 메모(늘 전체 공개라 거르지 않는다)."""
-    return {m.date: m for m in Memo.objects.filter(board=board, scope=DAY, no_work=True, date__gte=start, date__lte=end)}
+    return {m.date: m for m in Memo.objects.filter(board=board, scope=DAY, no_work=True, date__gte=start, date__lte=end).prefetch_related("depts")}
 
 
 def no_work_days(board, start: date, end: date) -> set[date]:
@@ -154,6 +155,18 @@ def _turn_on_no_work(user, board, d, memo, confirm) -> int:
     return _clear_day(user, board, d)
 
 
+@contextmanager
+def _one_no_work():
+    """저장을 세이브포인트로 감싼다: 같은 날 근무 없음을 동시에 저장해 DB 제약에 걸리면 500 대신 안내 오류로."""
+    try:
+        with transaction.atomic():
+            yield
+    except IntegrityError as e:
+        if "memo_one_no_work_per_day" not in str(e) and "UNIQUE" not in str(e).upper():
+            raise
+        raise DutyError("이 날에는 이미 근무 없음 메모가 있습니다. 그 메모를 고치세요.") from e
+
+
 @transaction.atomic
 def create(user, board, scope: str, d: date, text: str, *, no_work=False, audience=ALL, depts=(), types=(),
            confirm=None, notify=True) -> tuple[Memo, int]:
@@ -164,8 +177,9 @@ def create(user, board, scope: str, d: date, text: str, *, no_work=False, audien
     if not text and not no_work:
         raise DutyError("메모 내용을 쓰세요.")
     cleared = _turn_on_no_work(user, board, d, None, confirm) if no_work else 0
-    m = Memo.objects.create(board=board, scope=scope, date=d, text=text, no_work=no_work, audience=audience,
-                            types=types, notice_pending=notify, created_by=user, edited_by=user, edited_at=timezone.now())
+    with _one_no_work():
+        m = Memo.objects.create(board=board, scope=scope, date=d, text=text, no_work=no_work, audience=audience,
+                                types=types, notice_pending=notify, created_by=user, edited_by=user, edited_at=timezone.now())
     m.depts.set(dept_rows)
     return m, cleared
 
@@ -189,7 +203,8 @@ def update(user, board, scope: str, d: date, memo_id, text: str, *, no_work=Fals
         m.text, m.no_work, m.audience, m.types = text, no_work, audience, types
         m.notice_pending = notify or m.notice_pending
         m.edited_by, m.edited_at = user, timezone.now()
-        m.save()
+        with _one_no_work():
+            m.save()
         m.depts.set(dept_rows)
     return m, cleared
 

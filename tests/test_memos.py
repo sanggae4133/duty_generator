@@ -140,3 +140,14 @@ def test_no_work_refuses_when_count_changed_since_confirm(world, admin_user, it_
     with pytest.raises(DutyError, match="2명의 근무가 지워집니다"):
         memos.create(admin_user, it_board, "day", D, "임시 휴무", no_work=True, confirm=1)
     assert not Memo.objects.exists() and Commute.objects.filter(date=D).count() == 2
+
+
+def test_concurrent_no_work_integrity_error_becomes_duty_error(admin_user, it_board, monkeypatch):
+    """_turn_on_no_work 검사를 통과한 뒤 다른 요청이 먼저 저장하면 DB 제약이 막는다: 500 대신 DutyError."""
+    memos.create(admin_user, it_board, "day", D, "먼저", no_work=True)
+    monkeypatch.setattr(memos, "_turn_on_no_work", lambda *a, **k: 0)  # 검사 통과 뒤의 경합을 흉내
+    with pytest.raises(DutyError, match="이미 근무 없음 메모"):
+        memos.create(admin_user, it_board, "day", D, "나중", no_work=True)
+    other, _ = memos.create(admin_user, it_board, "day", D, "일반")
+    with pytest.raises(DutyError, match="이미 근무 없음 메모"):
+        memos.update(admin_user, it_board, "day", D, other.pk, "일반", no_work=True)

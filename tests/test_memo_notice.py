@@ -139,3 +139,22 @@ def test_admin_on_other_board_gets_board_link(world, it_board, ops_board, make_m
     memo_notice.tick(NOW)
     assert [x for x in sent if x[0] == "55"]  # 받았다
     assert links == [("OPS009", "/day/2026-11-10/?board=it")]
+
+
+def test_update_between_load_and_claim_is_not_sent_with_old_audience(world, it_board, monkeypatch):
+    """작업자가 읽은 뒤 관리자가 범위를 좁히면: 옛 범위로 보내지 않고, 새 알림 대기는 살아 다음 틱에 간다."""
+    a, b, admin, sent = world
+    m, _ = memos.create(admin, it_board, "day", D, "점검 있음")
+    real = alarm_settings.current
+
+    def racing():  # 읽은 직후, 보내기 전에 끼어든 수정
+        monkeypatch.setattr(memo_notice.alarm_settings, "current", real)
+        memos.update(admin, it_board, "day", D, m.pk, "점검 있음", audience="admins")
+        return real()
+    monkeypatch.setattr(memo_notice.alarm_settings, "current", racing)
+    assert tick() == 0 and sent == []
+    m.refresh_from_db()
+    assert m.notice_pending and m.audience == "admins"  # 새 알림 대기는 지워지지 않았다
+    assert tick() == 0 and sent == []  # 다음 틱: 좁힌 범위(관리자만, 쓴 사람 제외)로 처리
+    m.refresh_from_db()
+    assert not m.notice_pending

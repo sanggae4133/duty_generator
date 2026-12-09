@@ -596,3 +596,11 @@ def test_swipe_nav_links_marked(client, world):
 def test_my_days_hidden_for_account_without_department(client, world, admin_user):
     client.force_login(admin_user)  # 부서 없는 관리자
     assert 'id="mydays"' not in client.get(f"/?view=month&date={D}").content.decode()
+
+
+def test_empty_text_no_work_day_gets_memo_dot(client, world, admin_user, it_board):
+    from duty.services import memos
+    d = date(2026, 11, 10)
+    memos.create(admin_user, it_board, "day", d, "", no_work=True, confirm=memos.affected(it_board, d))
+    client.force_login(admin_user)
+    assert 'class="mdot"' in client.get("/?view=month&date=2026-11-10").content.decode()
