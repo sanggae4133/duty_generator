@@ -401,8 +401,8 @@ def test_me_shows_holiday_and_no_work_days_gray(client, world, admin_user, it_bo
     publish_more(a, date(2026, 11, 13))  # 11/11·11/12 는 휴장일·근무 없음, 11/13 근무
     Holiday.objects.create(date=date(2026, 11, 11), name="임시 휴장일")
     it_board.admin_group.user_set.add(admin_user)
-    memos.save(admin_user, it_board, "day", date(2026, 11, 12), "전산 점검", no_work=True)
-    memos.save(admin_user, it_board, "day", date(2026, 12, 1), "", no_work=True)
+    memos.create(admin_user, it_board, "day", date(2026, 11, 12), "전산 점검", no_work=True)
+    memos.create(admin_user, it_board, "day", date(2026, 12, 1), "", no_work=True)
     client.force_login(a)
     body = client.get("/me/").content.decode()
     assert '<li class="off"><a href="/day/2026-11-11/"><span class="when">11/11 (수)</span><span class="what">임시 휴장일</span>' in body
@@ -596,3 +596,11 @@ def test_swipe_nav_links_marked(client, world):
 def test_my_days_hidden_for_account_without_department(client, world, admin_user):
     client.force_login(admin_user)  # 부서 없는 관리자
     assert 'id="mydays"' not in client.get(f"/?view=month&date={D}").content.decode()
+
+
+def test_empty_text_no_work_day_gets_memo_dot(client, world, admin_user, it_board):
+    from duty.services import memos
+    d = date(2026, 11, 10)
+    memos.create(admin_user, it_board, "day", d, "", no_work=True, confirm=memos.affected(it_board, d))
+    client.force_login(admin_user)
+    assert 'class="mdot"' in client.get("/?view=month&date=2026-11-10").content.decode()

@@ -220,7 +220,7 @@ def test_change_notice_skips_reason_only_logs(pub, it_board, monkeypatch):
 def test_clearing_no_work_day_logs_reason(pub, it_board, admin_user):
     _, m = pub
     changes.set_reason(m["다"], it_board, T, m["가"], "휴가")
-    memos.save(admin_user, it_board, "day", T, "워크숍", no_work=True, confirm=2)  # 가·나 두 명
+    memos.create(admin_user, it_board, "day", T, "워크숍", no_work=True, confirm=2)  # 가·나 두 명
     assert ChangeLog.objects.get(cell="normal", after=None).reason_before == "휴가"
 
 

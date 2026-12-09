@@ -121,7 +121,7 @@ class NeedsConfirm(DutyError):
 
 
 def set_memo_notice(by, board, on: bool) -> None:
-    """메모 알림 켜기·끄기(근무표 관리자). 켜면 메모를 새로 달거나 고칠 때 그 근무표 사람 모두에게 간다."""
+    """메모 알림 켜기·끄기(근무표 관리자). 켜면 메모를 새로 달거나 고칠 때 그 메모를 읽을 수 있는 그 근무표 사람에게 간다."""
     _require_admin(by, board)
     type(board).objects.filter(pk=board.pk).update(notify_memos=on)
     _audit(by, board, board, board.code, "메모 알림 " + ("켬" if on else "끔"))

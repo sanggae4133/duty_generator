@@ -169,12 +169,12 @@ def test_memo_delete_form_keeps_board_query(client, two, it_board):
     board, ga, _ = two
     ga.groups.add(board.admin_group, it_board.admin_group)
     Memo.objects.create(board=it_board, scope="day", date=D, text="IT 메모")
-    Memo.objects.create(board=board, scope="day", date=D, text="운영 메모")
+    mine = Memo.objects.create(board=board, scope="day", date=D, text="운영 메모")
     client.force_login(ga)
     page = client.get(f"/memo/day/{D}/?board=ops").content.decode()
     action = re.findall(r'<form method="post" action="([^"]+)"', page)[-1]  # 위험 구역의 지우기 폼
     assert action == f"/memo/day/{D}/?board=ops"
-    client.post(action, {"delete": "1"})
+    client.post(action, {"memo_id": mine.pk, "delete": "1"})
     assert list(Memo.objects.values_list("board__code", flat=True)) == ["it"]
 
 

@@ -60,7 +60,7 @@
   <button>엑셀 다운로드</button>
 </form></div>
 <div id="roster-root"{% if not history %} class="nohist"{% elif hist_dim %} class="histdim"{% endif %}>
-{% if view == 'week' %}{% for s in weeks.0.0.sections %}{% include "duty/_memo.html" with scope="week" md=weeks.0.0.date m=s.week_memo p=s %}{% endfor %}{% endif %}
+{% if view == 'week' %}{% for s in weeks.0.0.sections %}{% include "duty/_memo.html" with scope="week" md=weeks.0.0.date ms=s.week_memos p=s %}{% endfor %}{% endif %}
 <div class="grid-wrap roster-scroll">
 <table class="roster month{% if view == 'week' %} stack{% else %} cal{% endif %}" id="roster">
   {% if view == 'week' %}<colgroup>{% for w in "월화수목금" %}<col>{% endfor %}<col class="we"><col class="we"></colgroup>
@@ -76,13 +76,13 @@
       </td>
     {% endfor %}
     </tr>
-    {% if view == 'month' %}{% if week.1.wm_row %}<tr class="wmemo"><td colspan="7">{% for s in week.1.sections %}{% include "duty/_memo.html" with scope="week" md=week.1.date m=s.week_memo dated=True p=s %}{% endfor %}</td></tr>{% endif %}{% endif %}{# 주 메모는 월요일(일요일 시작이라 week.1) #}
+    {% if view == 'month' %}{% if week.1.wm_row %}<tr class="wmemo"><td colspan="7">{% for s in week.1.sections %}{% include "duty/_memo.html" with scope="week" md=week.1.date ms=s.week_memos dated=True p=s %}{% endfor %}</td></tr>{% endif %}{% endif %}{# 주 메모는 월요일(일요일 시작이라 week.1) #}
   {% endfor %}
   </tbody>
 </table>
 </div>
 {% if view == 'month' %}<section id="mday" class="mday" aria-live="polite"></section>{% endif %}
-{% for mm in month_memos %}{% include "duty/_memo.html" with scope="month" md=mm.date m=mm.memo p=mm.p %}{% endfor %}
+{% for mm in month_memos %}{% include "duty/_memo.html" with scope="month" md=mm.date ms=mm.memos p=mm.p %}{% endfor %}
 <p class="legend"><small><span class="tk me">빨간 이름표</span> = 나<span class="h"> · <span class="chg">굵은 기울임</span> = 배포 뒤 바뀐 근무 · <b>A&gt;B</b> = A에서 B로 · <s>취소선</s> = 빠진 사람 · <span class="exc"><s>이름(휴가)</s></span> = 사유로 그날 근무 아님</span>{% if can_click %} · 칸을 누르면 바꿀 수 있습니다{% endif %}</small></p>
 </div>
 <script src="{% static 'duty/roster.js' %}"></script>

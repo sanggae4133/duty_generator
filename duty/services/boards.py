@@ -133,8 +133,7 @@ def closed_holidays(period: Period) -> dict[date, str]:
 
 
 def no_work_reasons(period: Period) -> dict[date, str]:
-    return {x: memo.text or "근무 없음"
-            for x, memo in memos.for_range(period.board, period.start_date, period.end_date)[memos.DAY].items() if memo.no_work}
+    return {x: memo.text or "근무 없음" for x, memo in memos.no_work_memos(period.board, period.start_date, period.end_date).items()}
 
 
 def skip_dates(period: Period) -> set[date]:

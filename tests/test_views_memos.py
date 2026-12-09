@@ -157,8 +157,8 @@ def test_post_no_work_needs_confirm(admin_client_ok, world):
 
 
 def test_post_delete(admin_client_ok, world, it_board):
-    memo(it_board, "day", D, "행사")
-    admin_client_ok.post(f"/memo/day/{D}/", {"text": "행사", "delete": "1"})
+    m = memo(it_board, "day", D, "행사")
+    admin_client_ok.post(f"/memo/day/{D}/", {"memo_id": m.pk, "delete": "1"})
     assert not Memo.objects.exists()
 
 
@@ -181,3 +181,106 @@ def test_no_work_day_hides_cleared_people(client, world, it_board):
     client.force_login(world[1])
     for url in (f"/?view=week&date={D}", f"/day/{D}/"):
         assert "<s>가</s>" not in client.get(url).content.decode()
+
+
+# ── 읽기 범위(2026-12-09) ──
+
+from duty.services import memos as memo_svc  # noqa: E402
+
+DD = date(2026, 11, 18)
+
+
+@pytest.fixture
+def seen(make_member, admin_user, it_board, fixed_today):
+    fixed_today(date(2026, 11, 16))
+    dev = make_member("개발가", user=True)
+    staff = make_member("직원나", type="직원", user=True)
+    memo_svc.create(admin_user, it_board, "day", DD, "모두 보는 글")
+    memo_svc.create(admin_user, it_board, "day", DD, "관리자 비밀", audience="admins")
+    m, _ = memo_svc.create(admin_user, it_board, "day", DD, "개발자만 글", audience="pick", depts=["MEMS"], types=["개발자"])
+    Memo.objects.filter(pk=m.pk).update(created_by=None)  # 쓴 사람 예외를 없애 '관리자라도 범위 밖이면 못 본다'를 시험
+    memo_svc.create(admin_user, it_board, "week", DD, "주 관리자 글", audience="admins")
+    return dev, staff, admin_user
+
+
+@pytest.mark.parametrize("url", ["/?view=week&date=2026-11-18", "/?view=month&date=2026-11-18", "/day/2026-11-18/"])
+def test_pages_show_only_readable_memos(seen, client, url):
+    dev, staff, admin = seen
+    client.force_login(staff)
+    body = client.get(url).content.decode()
+    assert "모두 보는 글" in body and "관리자 비밀" not in body and "개발자만 글" not in body and "주 관리자 글" not in body
+    client.force_login(dev)
+    body = client.get(url).content.decode()
+    assert "개발자만 글" in body and "관리자 비밀" not in body
+    client.force_login(admin)
+    body = client.get(url).content.decode()
+    assert "관리자 비밀" in body and "개발자만 글" not in body  # 관리자라도 범위 밖이면 못 본다
+    assert "관리자만" in body  # 꼬리표
+
+
+def test_hidden_memo_does_not_light_month_dot(make_member, admin_user, it_board, client, fixed_today):
+    fixed_today(date(2026, 11, 16))
+    staff = make_member("직원나", type="직원", user=True)
+    memo_svc.create(admin_user, it_board, "day", DD, "관리자 비밀", audience="admins")
+    client.force_login(staff)
+    body = client.get("/?view=month&date=2026-11-18").content.decode()
+    assert "mdot" not in body
+    memo_svc.create(admin_user, it_board, "day", DD, "모두 보는 글")  # 양성 대조: 전체 공개면 켜진다
+    assert "mdot" in client.get("/?view=month&date=2026-11-18").content.decode()
+
+
+def test_no_work_after_plain_memo_still_covers(make_member, admin_user, it_board, client, fixed_today):
+    """일반 메모가 먼저 생긴 날에도 근무 없음 판정·줄이 맞다."""
+    fixed_today(date(2026, 11, 16))
+    memo_svc.create(admin_user, it_board, "day", DD, "먼저 쓴 글")
+    memo_svc.create(admin_user, it_board, "day", DD, "부서 행사", no_work=True)
+    client.force_login(admin_user)
+    body = client.get("/day/2026-11-18/").content.decode()
+    assert body.count("부서 행사") == 1 and "먼저 쓴 글" in body
+
+
+def test_popup_lists_edits_and_creates(seen, client, it_board):
+    dev, staff, admin = seen
+    client.force_login(admin)
+    body = client.get("/memo/day/2026-11-18/").content.decode()
+    assert "모두 보는 글" in body and "관리자 비밀" in body and "개발자만 글" not in body  # 고칠 수 있는 것만
+    assert 'name="audience"' in body and 'name="depts"' in body and 'name="types"' in body and "새 메모" in body
+    mid = Memo.objects.get(text="모두 보는 글").pk
+    r = client.post("/memo/day/2026-11-18/", {"memo_id": mid, "text": "고친 글", "audience": "all", "next": "/"})
+    assert r.status_code == 302 and Memo.objects.get(pk=mid).text == "고친 글"
+    client.post("/memo/day/2026-11-18/", {"text": "새 글", "audience": "pick", "depts": ["MEMS"], "types": ["직원"], "next": "/"})
+    assert Memo.objects.filter(text="새 글", audience="pick").exists()
+
+
+def test_popup_rejects_foreign_memo_ids(seen, client, it_board):
+    dev, staff, admin = seen
+    client.force_login(admin)
+    hidden = Memo.objects.get(text="개발자만 글")
+    r = client.post("/memo/day/2026-11-18/", {"memo_id": hidden.pk, "delete": "1", "next": "/"})
+    assert r.status_code == 404 and Memo.objects.filter(pk=hidden.pk).exists()
+    other_day = Memo.objects.get(text="모두 보는 글").pk
+    r = client.post("/memo/day/2026-11-19/", {"memo_id": other_day, "text": "x", "audience": "all", "next": "/"})
+    assert r.status_code == 404
+
+
+def test_popup_still_admin_only(seen, client):
+    dev, staff, admin = seen
+    client.force_login(staff)
+    assert client.get("/memo/day/2026-11-18/").status_code == 404
+
+
+def test_post_save_message_counts_readers(admin_client_ok, make_member, it_board, fixed_today):
+    from duty.models import Board
+    fixed_today(date(2026, 11, 16))
+    make_member("가", user=True)
+    make_member("나", user=True)
+    Board.objects.filter(pk=it_board.pk).update(notify_memos=True)
+    r = admin_client_ok.post("/memo/day/2026-11-18/", {"text": "알림글", "audience": "all", "notify": "1"}, follow=True)
+    assert "2명에게 알림을 보냅니다" in r.content.decode()
+    r = admin_client_ok.post("/memo/day/2026-11-18/", {"text": "조용한 글", "audience": "all"}, follow=True)
+    assert "알림을 보냅니다" not in r.content.decode()
+
+
+def test_popup_delete_without_memo_id_is_404(admin_client_ok, world):
+    assert admin_client_ok.post(f"/memo/day/{D}/", {"delete": "1", "text": "x", "audience": "all"}).status_code == 404
+    assert not Memo.objects.exists()
