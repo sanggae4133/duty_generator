@@ -486,6 +486,8 @@ def memo(request, scope, d):
         kw = {"no_work": bool(request.POST.get("no_work")), "audience": request.POST.get("audience") or Memo.Audience.ALL,
               "depts": request.POST.getlist("depts"), "types": request.POST.getlist("types"),
               "confirm": int_param(request.POST.get("confirm")), "notify": bool(request.POST.get("notify"))}
+        if request.POST.get("delete") and not mid:
+            raise Http404
         try:
             if mid and request.POST.get("delete"):
                 memos.delete(request.user, board, scope, d, mid)

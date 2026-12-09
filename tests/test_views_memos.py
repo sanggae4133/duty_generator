@@ -225,6 +225,8 @@ def test_hidden_memo_does_not_light_month_dot(make_member, admin_user, it_board,
     client.force_login(staff)
     body = client.get("/?view=month&date=2026-11-18").content.decode()
     assert "mdot" not in body
+    memo_svc.create(admin_user, it_board, "day", DD, "모두 보는 글")  # 양성 대조: 전체 공개면 켜진다
+    assert "mdot" in client.get("/?view=month&date=2026-11-18").content.decode()
 
 
 def test_no_work_after_plain_memo_still_covers(make_member, admin_user, it_board, client, fixed_today):
@@ -265,3 +267,20 @@ def test_popup_still_admin_only(seen, client):
     dev, staff, admin = seen
     client.force_login(staff)
     assert client.get("/memo/day/2026-11-18/").status_code == 404
+
+
+def test_post_save_message_counts_readers(admin_client_ok, make_member, it_board, fixed_today):
+    from duty.models import Board
+    fixed_today(date(2026, 11, 16))
+    make_member("가", user=True)
+    make_member("나", user=True)
+    Board.objects.filter(pk=it_board.pk).update(notify_memos=True)
+    r = admin_client_ok.post("/memo/day/2026-11-18/", {"text": "알림글", "audience": "all", "notify": "1"}, follow=True)
+    assert "2명에게 알림을 보냅니다" in r.content.decode()
+    r = admin_client_ok.post("/memo/day/2026-11-18/", {"text": "조용한 글", "audience": "all"}, follow=True)
+    assert "알림을 보냅니다" not in r.content.decode()
+
+
+def test_popup_delete_without_memo_id_is_404(admin_client_ok, world):
+    assert admin_client_ok.post(f"/memo/day/{D}/", {"delete": "1", "text": "x", "audience": "all"}).status_code == 404
+    assert not Memo.objects.exists()

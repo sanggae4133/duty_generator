@@ -275,3 +275,4 @@ form.memo-edit fieldset.aud label { display: inline-flex; gap: .25em; margin-rig
 form.memo-edit fieldset.aud .pick { display: none; margin-top: .3em; }
 form.memo-edit fieldset.aud:has(input[value=pick]:checked) .pick { display: block; }
 details.memo-item, details.memo-new { margin-bottom: .6rem; }
+form.memo-edit:has(input[name=audience]:not([value=all]):checked) label.nw { display: none; }  /* 근무 없음은 전체 공개만 */
