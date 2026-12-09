@@ -151,3 +151,13 @@ def test_concurrent_no_work_integrity_error_becomes_duty_error(admin_user, it_bo
     other, _ = memos.create(admin_user, it_board, "day", D, "일반")
     with pytest.raises(DutyError, match="이미 근무 없음 메모"):
         memos.update(admin_user, it_board, "day", D, other.pk, "일반", no_work=True)
+
+
+def test_other_integrity_error_is_not_converted(admin_user, it_board, monkeypatch):
+    from django.db import IntegrityError
+
+    def boom(*a, **k):
+        raise IntegrityError("UNIQUE constraint failed: other")
+    monkeypatch.setattr(Memo.objects, "create", boom)
+    with pytest.raises(IntegrityError):
+        memos.create(admin_user, it_board, "day", D, "x")

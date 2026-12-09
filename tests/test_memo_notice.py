@@ -158,3 +158,21 @@ def test_update_between_load_and_claim_is_not_sent_with_old_audience(world, it_b
     assert tick() == 0 and sent == []  # 다음 틱: 좁힌 범위(관리자만, 쓴 사람 제외)로 처리
     m.refresh_from_db()
     assert not m.notice_pending
+
+
+def test_memo_deleted_between_claim_and_reread_does_not_abort_tick(world, it_board):
+    from django.db import connection
+    a, b, admin, sent = world
+    gone, _ = memos.create(admin, it_board, "day", D, "곧 지움")
+    memos.create(admin, it_board, "day", D, "남는 메모")
+    done = []
+
+    def wrap(execute, sql, params, many, context):  # 첫 가져가기(UPDATE) 직후 그 메모를 지운다
+        out = execute(sql, params, many, context)
+        if sql.startswith("UPDATE") and "duty_memo" in sql and not done:
+            done.append(1)
+            Memo.objects.filter(pk=gone.pk)._raw_delete(Memo.objects.db)
+        return out
+    with connection.execute_wrapper(wrap):
+        assert tick() == 2  # 두 사람에게 남는 메모 하나, 예외 없음
+    assert all("남는 메모" in t for _, t in sent)

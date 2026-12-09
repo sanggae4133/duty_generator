@@ -48,9 +48,12 @@ def tick(now) -> int:
         # 먼저 가져간다(최대 한 번). 그사이 고쳐졌으면 0행 → 건너뛰고 새 버전은 다음 틱에
         if not Memo.objects.filter(pk=r0.pk, notice_pending=True, edited_at=r0.edited_at).update(notice_pending=False):
             continue
-        r = Memo.objects.select_related("board", "edited_by").prefetch_related("depts").get(pk=r0.pk)
-        if r.edited_at != r0.edited_at:  # 가져간 직후 또 고쳐졌다: 새 버전의 대기를 되살려 다음 틱에
-            Memo.objects.filter(pk=r.pk).update(notice_pending=True)
+        r = Memo.objects.filter(pk=r0.pk).select_related("board", "edited_by").prefetch_related("depts").first()
+        if r is None:  # 그사이 지워졌다
+            continue
+        if r.edited_at != r0.edited_at:  # 가져간 직후 또 고쳐졌다: 다시 읽은 그 버전만 대기를 되살려 다음 틱에
+            # 작업자는 하나(run_worker 가 잠금을 쥔다)라 가져가는 쪽은 여기뿐이다
+            Memo.objects.filter(pk=r.pk, edited_at=r.edited_at).update(notice_pending=True)
             continue
         if not r.board.notify_memos or r.edited_at is None or r.edited_at < now - FRESH or _last_day(r) < today:
             continue

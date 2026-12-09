@@ -156,14 +156,14 @@ def _turn_on_no_work(user, board, d, memo, confirm) -> int:
 
 
 @contextmanager
-def _one_no_work():
+def _one_no_work(board, d, pk=None):
     """저장을 세이브포인트로 감싼다: 같은 날 근무 없음을 동시에 저장해 DB 제약에 걸리면 500 대신 안내 오류로."""
     try:
         with transaction.atomic():
             yield
     except IntegrityError as e:
-        if "memo_one_no_work_per_day" not in str(e) and "UNIQUE" not in str(e).upper():
-            raise
+        if not Memo.objects.filter(board=board, scope=DAY, date=d, no_work=True).exclude(pk=pk).exists():
+            raise  # 근무 없음 중복이 아닌 다른 무결성 오류는 그대로
         raise DutyError("이 날에는 이미 근무 없음 메모가 있습니다. 그 메모를 고치세요.") from e
 
 
@@ -177,7 +177,7 @@ def create(user, board, scope: str, d: date, text: str, *, no_work=False, audien
     if not text and not no_work:
         raise DutyError("메모 내용을 쓰세요.")
     cleared = _turn_on_no_work(user, board, d, None, confirm) if no_work else 0
-    with _one_no_work():
+    with _one_no_work(board, d):
         m = Memo.objects.create(board=board, scope=scope, date=d, text=text, no_work=no_work, audience=audience,
                                 types=types, notice_pending=notify, created_by=user, edited_by=user, edited_at=timezone.now())
     m.depts.set(dept_rows)
@@ -203,7 +203,7 @@ def update(user, board, scope: str, d: date, memo_id, text: str, *, no_work=Fals
         m.text, m.no_work, m.audience, m.types = text, no_work, audience, types
         m.notice_pending = notify or m.notice_pending
         m.edited_by, m.edited_at = user, timezone.now()
-        with _one_no_work():
+        with _one_no_work(m.board, m.date, m.pk):
             m.save()
         m.depts.set(dept_rows)
     return m, cleared
