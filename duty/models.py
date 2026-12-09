@@ -362,10 +362,17 @@ class MemoScope(models.TextChoices):
     MONTH = "month", "달"
 
 
+class MemoAudience(models.TextChoices):
+    ALL = "all", "전체 공개"
+    ADMINS = "admins", "관리자만"
+    PICK = "pick", "골라서"
+
+
 class Memo(models.Model):
-    """메모(설계 4.8·6.5): 회차가 아니라 (근무표, 날짜)에 붙는다. week = 그 주 월요일, month = 그 달 1일에 저장한다.
-    no_work(근무 없음)는 날 메모에만: 그날은 배정이 늘 비어 있고 근무 변경을 막는다(services/memos.save 가 배정을 지운다)."""
+    """메모(설계 4.8·6.5): 회차가 아니라 (근무표, 날짜)에 붙는다. (근무표, 범위, 날짜)에 여러 개. week = 그 주 월요일, month = 그 달 1일에 저장한다.
+    no_work(근무 없음)는 날 메모에만: 그날은 배정이 늘 비어 있고 근무 변경을 막는다(services/memos.save 가 배정을 지운다). 근무 없음은 하루 하나, 늘 전체 공개."""
     Scope = MemoScope
+    Audience = MemoAudience
 
     board = models.ForeignKey(Board, on_delete=models.PROTECT, related_name="memos", verbose_name="근무표")
     scope = models.CharField("범위", max_length=8, choices=Scope.choices)
@@ -376,11 +383,20 @@ class Memo(models.Model):
     notice_pending = models.BooleanField("알림 대기", default=False)
     edited_by = models.ForeignKey("User", null=True, blank=True, on_delete=models.PROTECT, related_name="+", verbose_name="마지막으로 쓴 사람")
     edited_at = models.DateTimeField("마지막으로 쓴 때", null=True, blank=True)
+    # 읽기 범위(설계 2026-12-09-memo-audience): 쓰기는 그 근무표 관리자, 읽기는 이 칸이 정한다
+    audience = models.CharField("읽을 사람", max_length=8, choices=MemoAudience.choices, default=MemoAudience.ALL)
+    depts = models.ManyToManyField(Department, blank=True, related_name="+", verbose_name="읽을 부서")  # 부서를 지우면 연결도 사라진다(못 읽게)
+    types = models.JSONField("읽을 구분", default=list, blank=True)
+    created_by = models.ForeignKey("User", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+                                   verbose_name="처음 쓴 사람")  # 쓴 사람은 범위와 상관없이 늘 읽는다
 
     class Meta:
         verbose_name = verbose_name_plural = "메모"
         constraints = [
-            models.UniqueConstraint(fields=["board", "scope", "date"], name="memo_one_per_date"),
+            _one_of("audience", MemoAudience.values, "memo_audience_valid"),
+            models.CheckConstraint(name="memo_no_work_public", condition=Q(no_work=False) | Q(audience="all")),
+            models.UniqueConstraint(fields=["board", "date"], condition=Q(no_work=True), name="memo_one_no_work_per_day"),
+            models.CheckConstraint(name="memo_types_only_pick", condition=Q(audience="pick") | Q(types=[])),
             _one_of("scope", MemoScope.values, "memo_scope_valid"),
             models.CheckConstraint(name="memo_no_work_day_only", condition=Q(no_work=False) | Q(scope="day")),
             models.CheckConstraint(name="memo_not_empty", condition=Q(no_work=True) | ~Q(text="")),
@@ -389,6 +405,14 @@ class Memo(models.Model):
             models.CheckConstraint(name="memo_date_aligned", condition=(
                 Q(scope="day") | Q(Exact(_strftime("%w"), "1"), scope="week") | Q(Exact(_strftime("%d"), "01"), scope="month"))),
         ]
+
+    def audience_label(self) -> str:
+        """화면 꼬리표: 전체 공개면 빈 글."""
+        if self.audience == MemoAudience.ADMINS:
+            return "관리자만"
+        if self.audience == MemoAudience.PICK:
+            return f"{', '.join(d.name for d in self.depts.all())} · {', '.join(self.types)}"
+        return ""
 
 
 class PeriodEvent(models.Model):
