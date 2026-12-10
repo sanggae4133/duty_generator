@@ -18,7 +18,7 @@ from django.utils import timezone
 from duty.alarms import senders
 from duty.errors import DutyError
 from duty.models import AlarmSettings
-from duty.services import alarm_runner, backup, change_notice, health, holidays
+from duty.services import alarm_runner, backup, change_notice, feedback, health, holidays, memo_notice
 
 Usage = namedtuple("Usage", "total used free")
 
@@ -427,6 +427,8 @@ def jobs(monkeypatch, db, data):
     monkeypatch.setattr(backup, "daily", job("backup"))
     monkeypatch.setattr(health, "check", job("health"))
     monkeypatch.setattr(change_notice, "tick", job("changes"))
+    monkeypatch.setattr(memo_notice, "tick", job("memos"))
+    monkeypatch.setattr(feedback, "tick", job("feedback"))
     return calls
 
 
@@ -436,7 +438,7 @@ def test_round_isolates_failures(jobs, data, caplog):
     # 백업·점검이 먼저: 알림 발송이 네트워크 타임아웃으로 오래 걸려도 백업·점검이 밀리지 않게
     # 내 근무 변경 알림은 정기 알림보다 먼저(정기 발송이 느려도 '바로' 가게)
     # 휴장일 채우기는 맨 앞, 실패해도 다른 작업은 돈다
-    assert [n for n, _ in jobs] == ["holidays", "backup", "health", "changes", "alarms"]
+    assert [n for n, _ in jobs] == ["holidays", "backup", "health", "changes", "memos", "feedback", "alarms"]
     assert jobs[0] == ("holidays", timezone.localdate(NOW)) and all(t == NOW for _, t in jobs[1:])
     assert "worker job failed: alarms" in caplog.text and "worker job failed: holidays" in caplog.text
     assert (data.DATA_DIR / ".worker.alive").exists()  # 바퀴마다 표시(웹이 작업자 정지를 알아챈다)
@@ -453,7 +455,7 @@ def test_once_runs_all_jobs_and_logs_to_file(jobs, data, monkeypatch):
             if h not in before:
                 root.removeHandler(h)
                 h.close()
-    assert [n for n, _ in jobs] == ["holidays", "backup", "health", "changes", "alarms"]  # --once 는 시각과 상관없이 전부
+    assert [n for n, _ in jobs] == ["holidays", "backup", "health", "changes", "memos", "feedback", "alarms"]  # --once 는 시각과 상관없이 전부
     assert "worker job failed: alarms" in (data.LOG_DIR / "worker.log").read_text(encoding="utf-8")
 
 

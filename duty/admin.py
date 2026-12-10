@@ -19,7 +19,7 @@ from py_vapid import _check_sub
 
 from .services.accounts import issue_account, on_department_change
 from .forms import SHIFT_KEY_CHOICES, STEP_FIELDS, BoardShiftForm, BoardShiftFormSet, StepsForm
-from .models import AlarmSettings, Board, BoardShift, Department, Holiday, User
+from .models import AlarmSettings, Board, BoardShift, Department, Feedback, Holiday, User
 from .services import alarm_settings, board_settings, boards, holidays
 from .shifts import SHIFT_KEYS, shift_defs
 
@@ -444,3 +444,8 @@ class AlarmSettingsAdmin(admin.ModelAdmin):
 
 # 관리 화면은 슈퍼유저만(운영 문서의 약속을 코드로). 스태프에게 모델 권한을 줘도 들어오지 못한다
 admin.site.has_permission = lambda request: request.user.is_active and request.user.is_staff and request.user.is_superuser
+
+
+@admin.register(Feedback)
+class FeedbackAdmin(admin.ModelAdmin):  # 최소 등록(알림 링크의 URL 이름용). 화면은 Task 2
+    list_display = ("created_at", "kind", "status")
