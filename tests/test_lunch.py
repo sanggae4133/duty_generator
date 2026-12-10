@@ -421,11 +421,11 @@ def test_runner_uses_department_lunch_time(pub, it_board, fixed_today):
 def test_calendar_lunch_event(pub, it_board, settings):
     _, m = pub
     settings.SITE_URL = "https://duty.example"
-    assert [e.summary for e in calendar._events(m["가"])] == ["새벽 출근 06:30~15:30"]  # 부서 시각이 없으면 없음
+    assert [e.summary for e in calendar._events(m["가"])] == ["새벽 출근"]  # 부서 시각이 없으면 없음
     Department.objects.filter(code="MEMS").update(lunch_start=time(11, 30), lunch_end=time(12, 30))
     m["가"].refresh_from_db()
     events = calendar._events(m["가"])
-    assert [e.summary for e in events] == ["새벽 출근 06:30~15:30", "점심당번"]
+    assert [e.summary for e in events] == ["새벽 출근", "점심당번"]
     assert (events[1].start.hour, events[1].start.minute, events[1].end.hour) == (11, 30, 12)
     assert events[1].uid.startswith("20261110-lunch-")
     changes.set_reason(m["다"], it_board, T, m["가"], "휴가")

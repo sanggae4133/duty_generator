@@ -138,14 +138,24 @@ def test_only_own_assignments(client, me, make_member):
     DutyAssignment.objects.create(period=p, date=D, cell="slot2", member=other)
     _, token = issue(me)
     evs = vevents(feed(client, token))
-    assert [e["SUMMARY"] for e in evs] == ["정상 출근 08:00~17:00", "장중관제 09:30~10:30"]
+    assert [e["SUMMARY"] for e in evs] == ["정상 출근", "장중관제"]
     assert {e["UID"] for e in evs} == {f"20261112-normal-{me.pk}@duty-generator", f"20261112-slot1-{me.pk}@duty-generator"}
+
+
+def test_two_slots_same_day_stay_apart(client, me):
+    p = period()
+    for cell in ("slot0", "slot1"):
+        DutyAssignment.objects.create(period=p, date=D, cell=cell, member=me)
+    _, token = issue(me)
+    evs = vevents(feed(client, token))
+    assert [e["SUMMARY"] for e in evs] == ["장중관제", "장중관제"]  # 제목이 같아도 UID·시각으로 갈린다
+    assert len({e["UID"] for e in evs}) == 2 and len({e["DTSTART"] for e in evs}) == 2
 
 
 def test_dinner_summary(client, me):
     commute(period(), me, "dinner")
     _, token = issue(me)
-    assert vevents(feed(client, token))[0]["SUMMARY"] == "석식교대 출근 09:00~18:00"
+    assert vevents(feed(client, token))[0]["SUMMARY"] == "석식교대 출근"
 
 
 def test_times_in_utc(client, me):
@@ -432,7 +442,7 @@ def test_feed_filters_by_chosen_shifts(client, me):
     _, token = issue(me)
     assert len(_summaries(client, token)) == 2  # 기본 = 전부
     calendar.set_shifts(me, ["slots"])
-    assert _summaries(client, token) == ["장중관제 08:30~09:30"]
+    assert _summaries(client, token) == ["장중관제"]
     calendar.set_shifts(me, ["normal"])
     assert [s.split()[0] for s in _summaries(client, token)] == ["정상"]
     calendar.set_shifts(me, ["dawn", "normal", "dinner", "night", "slots"])  # 전부 고르면 빈 목록(=전부)으로

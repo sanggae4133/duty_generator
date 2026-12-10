@@ -260,9 +260,9 @@ def test_calendar_uses_member_board_definitions(env, depts, it_board, ops):
     published(board, (op, "normal"))
     [e] = calendar._events(op)
     assert (e.summary, e.start.time(), e.end.time(), e.uid) == (
-        "주간 출근 09:00~18:00", time(9), time(18), f"20261116-normal-{op.pk}@duty-generator")
+        "주간 출근", time(9), time(18), f"20261116-normal-{op.pk}@duty-generator")
     [e] = calendar._events(it)
-    assert e.summary == "정상 출근 08:00~17:00"
+    assert e.summary == "정상 출근"
 
 
 # ---- 부서 이동 ----

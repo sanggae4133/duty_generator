@@ -109,7 +109,9 @@ def _events(member, shifts=()) -> list[ics.Event]:
                     continue
                 summary = x.name
             else:
-                summary = f"{SLOT_GROUP_NAME} {x.name}" if is_slot_cell(cell) else f"{x.name} 출근 {x.start:%H:%M}~{x.end:%H:%M}"
+                # 시각은 일정 자체에 있어 제목에 넣지 않는다. 관제 칸 이름이 시각 글(08:30~09:30)이면 이름도 뺀다
+                summary = f"{x.name} 출근" if not is_slot_cell(cell) else \
+                    SLOT_GROUP_NAME if x.name == f"{start:%H:%M}~{end:%H:%M}" else f"{SLOT_GROUP_NAME} {x.name}"
             events.append(ics.Event(
                 uid=f"{day.date:%Y%m%d}-{cell}-{member.pk}@duty-generator", dtstamp=dtstamp,
                 start=datetime.combine(day.date, start, tz), end=datetime.combine(day.date, end, tz),
