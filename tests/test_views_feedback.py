@@ -99,3 +99,10 @@ def test_admin_issue_number_error_not_500(client, su, me):
     assert r.status_code == 200 and Feedback.objects.get().status == "new"
     r = client.post(url, {"status": "issued", "issue_number": "5", "reply": "ok"})
     assert r.status_code == 302 and Feedback.objects.get().issue_number == 5
+
+
+def test_post_without_csrf_token_is_refused(me):
+    from django.test import Client
+    c = Client(enforce_csrf_checks=True)
+    c.force_login(me)
+    assert c.post("/feedback/", {"kind": "bug", "text": "가상"}).status_code == 403
