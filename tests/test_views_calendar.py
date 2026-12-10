@@ -116,6 +116,6 @@ def test_help_and_menu(client, me):
     body = client.get("/help/calendar/").content.decode()
     for s in ["즉시 반영되지 않을 수", "비밀번호", "URL로 추가", "iOS 18 이하", "iCloud", "[일정 추가]", "가져오기 및 저장", "새 구독을 추가할 수 없습니다", "구독 캘린더 추가",
               "웹에서 구독", "지난 90일", "주소 재발급", 'href="/help/telegram/"', 'href="/help/push/"',
-              "구독 주소 만들기", "복사"]:
+              "구독 주소 만들기", "복사", "시각이 틀리게 보일 때", "(GMT+09:00) 서울", "기기 시간대 사용"]:
         assert s in body, s
     assert "알림·캘린더" in client.get("/").content.decode()
