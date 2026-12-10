@@ -531,6 +531,46 @@ class AlarmChannel(models.TextChoices):
     PUSH = "push", "푸시"
 
 
+class FeedbackKind(models.TextChoices):
+    BUG = "bug", "오류"
+    IDEA = "idea", "개선"
+
+
+class FeedbackStatus(models.TextChoices):
+    NEW = "new", "접수"
+    ISSUED = "issued", "이슈로 올림"
+    REJECTED = "rejected", "반려"
+
+
+class Feedback(models.Model):
+    """오류·개선 제보(설계 2026-12-10-feedback). 앱 DB 에만 둔다: 슈퍼유저가 걸러 공개 GitHub 이슈로 옮긴다."""
+    Kind = FeedbackKind
+    Status = FeedbackStatus
+
+    kind = models.CharField("종류", max_length=8, choices=FeedbackKind.choices)
+    text = models.CharField("내용", max_length=2000)
+    page = models.CharField("화면", max_length=200, blank=True)  # request.path 만(쿼리에 이름 검색어가 들어간다)
+    created_by = models.ForeignKey("User", on_delete=models.PROTECT, related_name="+", verbose_name="제보한 사람")
+    created_at = models.DateTimeField("만든 때")
+    status = models.CharField("상태", max_length=8, choices=FeedbackStatus.choices, default=FeedbackStatus.NEW)
+    issue_number = models.PositiveIntegerField("이슈 번호", null=True, blank=True)
+    reply = models.CharField("답변", max_length=500, blank=True)  # 제보한 사람에게 보인다
+    notice_pending = models.BooleanField("알림 대기", default=False)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "제보"
+        constraints = [
+            _one_of("kind", FeedbackKind.values, "feedback_kind_valid"),
+            _one_of("status", FeedbackStatus.values, "feedback_status_valid"),
+            models.CheckConstraint(name="feedback_not_empty", condition=~Q(text="")),
+            models.CheckConstraint(name="feedback_issue_number", condition=(
+                Q(status="issued", issue_number__isnull=False, issue_number__gte=1) | (~Q(status="issued") & Q(issue_number__isnull=True)))),
+        ]
+
+    def __str__(self):
+        return f"제보 {self.pk}"
+
+
 class AlarmSettings(models.Model):
     """알림 봇·푸시 키(한 행, pk=1). 슈퍼유저가 관리 화면 → 알림 설정에서 고친다. 읽기는 services.alarm_settings.current()."""
     telegram_bot_token = models.CharField(

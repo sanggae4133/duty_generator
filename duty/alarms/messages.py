@@ -56,6 +56,11 @@ def memo_notice(board: str, scope: str, d: date, text: str, no_work: bool, by: s
     return "메모", f"[메모] {board} · {where}\n{body}\n쓴 사람: {by}"
 
 
+def feedback_notice(bugs: int, ideas: int) -> tuple[str, str]:
+    """새 제보 알림(제목, 본문). 제보 글·화면·제보자는 넣지 않는다(저장소가 공개이고 알림은 외부 서비스를 거친다)."""
+    return "새 제보", f"[NXT 당번표] 새 제보 {bugs + ideas}건(오류 {bugs}, 개선 {ideas}). 관리 화면에서 확인하세요."
+
+
 def swap_notice(defs, d: date, today: date, cell_a: str, a: str, cell_b: str, b: str, by: str) -> tuple[str, str]:
     """맞교환 한 번(기록 2건)을 한 통으로: A 는 cell_a → cell_b, B 는 반대로. 바뀐 두 줄이 먼저, 그다음 날짜."""
     return "근무 변경", (f"[근무 변경] 맞교환 {a} ↔ {b}\n▶ {a} {_where(defs, cell_a)} → {_where(defs, cell_b)}\n"

@@ -14,13 +14,14 @@ from django.db.models import Count
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html
 from py_vapid import _check_sub
 
 from .services.accounts import issue_account, on_department_change
 from .forms import SHIFT_KEY_CHOICES, STEP_FIELDS, BoardShiftForm, BoardShiftFormSet, StepsForm
-from .models import AlarmSettings, Board, BoardShift, Department, Holiday, User
-from .services import alarm_settings, board_settings, boards, holidays
+from .models import AlarmSettings, Board, BoardShift, Department, Feedback, Holiday, User
+from .services import alarm_settings, board_settings, boards, feedback, holidays
 from .shifts import SHIFT_KEYS, shift_defs
 
 
@@ -444,3 +445,52 @@ class AlarmSettingsAdmin(admin.ModelAdmin):
 
 # 관리 화면은 슈퍼유저만(운영 문서의 약속을 코드로). 스태프에게 모델 권한을 줘도 들어오지 못한다
 admin.site.has_permission = lambda request: request.user.is_active and request.user.is_staff and request.user.is_superuser
+
+
+@admin.register(Feedback)
+class FeedbackAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "kind", "status", "short_text", "issue_number")
+    list_filter = ("status", "kind")
+    fields = ("kind_", "text_", "page_", "author", "created_at_", "public_text", "github", "status", "issue_number", "reply")
+    readonly_fields = ("kind_", "text_", "page_", "author", "created_at_", "public_text", "github")
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.display(description="내용")
+    def short_text(self, fb):
+        return fb.text[:40]
+
+    @admin.display(description="종류")
+    def kind_(self, fb):
+        return fb.get_kind_display()
+
+    @admin.display(description="내용")
+    def text_(self, fb):
+        return format_html('<div style="white-space: pre-wrap">{}</div>', fb.text)
+
+    @admin.display(description="화면")
+    def page_(self, fb):
+        return fb.page or "-"
+
+    @admin.display(description="제보한 사람")
+    def author(self, fb):
+        return fb.created_by.name
+
+    @admin.display(description="만든 때")
+    def created_at_(self, fb):
+        return timezone.localtime(fb.created_at).strftime("%Y-%m-%d %H:%M")
+
+    @admin.display(description="공개용 제목·본문")
+    def public_text(self, fb):
+        return format_html(
+            '<textarea readonly rows="1" cols="80">{}</textarea><br><textarea readonly rows="12" cols="80">{}</textarea>',
+            feedback.public_title(fb), feedback.public_body(fb))
+
+    @admin.display(description="GitHub")
+    def github(self, fb):
+        url = feedback.new_issue_url(fb)
+        warn = "저장소는 공개입니다. 붙여 넣으며 실명·내부 정보·@멘션·외부 링크를 지우세요."
+        if not url:
+            return warn
+        return format_html('<a href="{}" target="_blank" rel="noopener">GitHub 새 이슈 열기</a><br>{}', url, warn)

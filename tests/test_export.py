@@ -183,4 +183,5 @@ def test_footer_credit(client, two, settings):
     body = client.get("/me/").content.decode()
     assert 'Made by SJ · <a href="https://github.com/example/duty" target="_blank" rel="noopener">GitHub</a>' in body
     settings.REPO_URL = ""
-    assert "Made by SJ" not in client.get("/me/").content.decode()
+    body = client.get("/me/").content.decode()
+    assert "GitHub" not in body and "문제·개선 알리기" in body  # 제보 링크는 저장소 주소와 상관없이 보인다
