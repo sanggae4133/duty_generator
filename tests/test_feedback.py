@@ -172,3 +172,23 @@ def test_reverse_refuses_when_feedback_exists():
         apps.get_model("duty", "Feedback").objects.all().delete()  # 정리해야 픽스처가 최신 스키마로 올릴 수 있다
     finally:
         migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())
+
+
+def test_tick_each_admin_and_push_carry_no_text(world, me, make_member, monkeypatch):
+    from duty.models import PushAlarmSubscription
+    users, sent = world
+    conf = alarm_settings.current()
+    conf.vapid_public_key, conf.vapid_private_key = "pub" + "x" * 8, "FAKE" + "y" * 8  # 푸시 켬(보내기는 가짜)
+    alarm_settings.save(conf)
+    boss2 = make_member("boss2", user=True)
+    User.objects.filter(pk=boss2.pk).update(is_staff=True, is_superuser=True)
+    TelegramAlarmProfile.objects.create(user=boss2, chat_id="99", verified_at=NOW)
+    sub = PushAlarmSubscription.objects.create(user=users["boss"], endpoint="https://fcm.googleapis.com/x", p256dh="p", auth="a")
+    monkeypatch.setattr("duty.alarms.senders.push_send",
+                        lambda cfg, s, title, body, url, ttl: sent.append((f"push:{s.pk}", f"{title}|{body}|{url}")))
+    feedback.submit(me, "idea", "가상비밀 내용", "/x/가상경로", NOW)
+    feedback.tick(NOW + timedelta(minutes=1))
+    assert sorted(x for x, _ in sent) == ["11", "99", f"push:{sub.pk}"]  # 사람마다 한 통(텔레그램) + 푸시
+    for _, text in sent:
+        for leak in ("가상비밀", "가상경로", me.name, me.username):
+            assert leak not in text
