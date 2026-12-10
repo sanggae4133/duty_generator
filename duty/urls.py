@@ -10,6 +10,7 @@ from .views import board_settings as board_settings_views
 from .views import calendar as calendar_views
 from .views import collect as collect_views
 from .views.common import HIGH, LOW
+from .views import feedback as feedback_views
 from .views import help as help_views
 from .views import manage as manage_views
 from .views import roster as roster_views
@@ -56,6 +57,7 @@ urlpatterns = [
     path("stats/", manage_views.stats_view, name="stats"),
     path("changes/", manage_views.change_log, name="changes"),
     path("settings/", board_settings_views.index, name="board_settings"),
+    path("feedback/", feedback_views.index, name="feedback"),
     path("alarms/", alarm_views.index, name="alarms"),
     path("alarms/telegram/unlink/", alarm_views.telegram_unlink, name="alarm_telegram_unlink"),
     path("alarms/telegram/link/", alarm_views.telegram_link, name="alarm_telegram_link"),

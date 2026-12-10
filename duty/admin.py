@@ -20,7 +20,7 @@ from py_vapid import _check_sub
 from .services.accounts import issue_account, on_department_change
 from .forms import SHIFT_KEY_CHOICES, STEP_FIELDS, BoardShiftForm, BoardShiftFormSet, StepsForm
 from .models import AlarmSettings, Board, BoardShift, Department, Feedback, Holiday, User
-from .services import alarm_settings, board_settings, boards, holidays
+from .services import alarm_settings, board_settings, boards, feedback, holidays
 from .shifts import SHIFT_KEYS, shift_defs
 
 
@@ -447,5 +447,49 @@ admin.site.has_permission = lambda request: request.user.is_active and request.u
 
 
 @admin.register(Feedback)
-class FeedbackAdmin(admin.ModelAdmin):  # 최소 등록(알림 링크의 URL 이름용). 화면은 Task 2
-    list_display = ("created_at", "kind", "status")
+class FeedbackAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "kind", "status", "short_text", "issue_number")
+    list_filter = ("status", "kind")
+    fields = ("kind_", "text_", "page_", "author", "created_at_", "public_text", "github", "status", "issue_number", "reply")
+    readonly_fields = ("kind_", "text_", "page_", "author", "created_at_", "public_text", "github")
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.display(description="내용")
+    def short_text(self, fb):
+        return fb.text[:40]
+
+    @admin.display(description="종류")
+    def kind_(self, fb):
+        return fb.get_kind_display()
+
+    @admin.display(description="내용")
+    def text_(self, fb):
+        return format_html('<div style="white-space: pre-wrap">{}</div>', fb.text)
+
+    @admin.display(description="화면")
+    def page_(self, fb):
+        return fb.page or "-"
+
+    @admin.display(description="제보한 사람")
+    def author(self, fb):
+        return fb.created_by.name
+
+    @admin.display(description="만든 때")
+    def created_at_(self, fb):
+        return fb.created_at
+
+    @admin.display(description="공개용 제목·본문")
+    def public_text(self, fb):
+        return format_html(
+            '<textarea readonly rows="1" cols="80">{}</textarea><br><textarea readonly rows="12" cols="80">{}</textarea>',
+            feedback.public_title(fb), feedback.public_body(fb))
+
+    @admin.display(description="GitHub")
+    def github(self, fb):
+        url = feedback.new_issue_url(fb)
+        warn = "저장소는 공개입니다. 붙여 넣으며 실명·내부 정보·@멘션·외부 링크를 지우세요."
+        if not url:
+            return warn
+        return format_html('<a href="{}" target="_blank" rel="noopener">GitHub 새 이슈 열기</a><br>{}', url, warn)

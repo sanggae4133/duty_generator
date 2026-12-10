@@ -1,0 +1,26 @@
+{% extends "duty/base.html" %}
+{% block title %}문제·개선 알리기 · NXT 당번표{% endblock %}
+{% block content %}
+<article>
+  <h3>문제·개선 알리기</h3>
+  <p><small>실명·비밀번호 같은 개인 정보는 쓰지 마세요. 관리자가 확인한 뒤 공개 GitHub 이슈로 옮길 수 있습니다.</small></p>
+  <form method="post">{% csrf_token %}
+    <input type="hidden" name="page" value="{{ page }}">
+    <fieldset>
+      <label><input type="radio" name="kind" value="bug"{% if kind != "idea" %} checked{% endif %}> 오류</label>
+      <label><input type="radio" name="kind" value="idea"{% if kind == "idea" %} checked{% endif %}> 개선</label>
+    </fieldset>
+    <label>내용<textarea name="text" rows="5" maxlength="2000" required>{{ text }}</textarea></label>
+    <button>보내기</button>
+  </form>
+</article>
+<h4>내 제보</h4>
+{% for f in rows %}
+<article>
+  <small>{{ f.created_at|date:"Y-m-d H:i" }} · {{ f.get_kind_display }} ·
+    {% if f.link %}<a href="{{ f.link }}" target="_blank" rel="noopener">이슈 #{{ f.issue_number }}</a>{% else %}{{ f.get_status_display }}{% endif %}</small>
+  <p style="white-space: pre-wrap">{{ f.text }}</p>
+  {% if f.reply %}<p><strong>답변</strong> {{ f.reply }}</p>{% endif %}
+</article>
+{% empty %}<p>보낸 제보가 없습니다.</p>{% endfor %}
+{% endblock %}

@@ -1,4 +1,6 @@
 from django.conf import settings
+from urllib.parse import urlencode
+
 from django.urls import reverse
 
 from . import help as guide
@@ -12,6 +14,7 @@ def nav(request):
     out = {"repo_url": settings.REPO_URL, "can_collect": False, "menu": []}
     if not user.is_authenticated:
         return out
+    out["feedback_url"] = reverse("feedback") + "?" + urlencode({"from": request.path})
     out["can_collect"] = perms.managed_departments(user).exists()
     items = [("근무표", "/", ("/day/", "/cell/")), ("내 근무", "/me/", ()), ("알림·캘린더", "/alarms/", ())]
     if out["can_collect"]:

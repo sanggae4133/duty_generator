@@ -8,3 +8,4 @@ staticfiles/
 .env
 data/
 .superpowers/
+.claude/settings.local.json
