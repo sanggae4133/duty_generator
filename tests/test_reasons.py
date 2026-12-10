@@ -371,7 +371,7 @@ def test_report_shows_name_with_reason():
 def test_calendar_skips_reason_day(pub, it_board, settings):
     _, m = pub
     settings.SITE_URL = "https://duty.example"
-    assert [e.summary for e in calendar._events(m["가"])] == ["정상 출근 08:00~17:00", "장중관제 08:30~09:30"]
+    assert [e.summary for e in calendar._events(m["가"])] == ["정상 출근", "장중관제"]
     changes.set_reason(m["다"], it_board, T, m["가"], "휴가")
     assert calendar._events(m["가"]) == []  # 사유가 있는 날은 당번 칸 일정도 뺀다(그날 근무로 치지 않는다)
 
