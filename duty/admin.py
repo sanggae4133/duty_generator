@@ -14,6 +14,7 @@ from django.db.models import Count
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html
 from py_vapid import _check_sub
 
@@ -478,7 +479,7 @@ class FeedbackAdmin(admin.ModelAdmin):
 
     @admin.display(description="만든 때")
     def created_at_(self, fb):
-        return fb.created_at
+        return timezone.localtime(fb.created_at).strftime("%Y-%m-%d %H:%M")
 
     @admin.display(description="공개용 제목·본문")
     def public_text(self, fb):

@@ -567,6 +567,9 @@ class Feedback(models.Model):
                 Q(status="issued", issue_number__isnull=False, issue_number__gte=1) | (~Q(status="issued") & Q(issue_number__isnull=True)))),
         ]
 
+    def __str__(self):
+        return f"제보 {self.pk}"
+
 
 class AlarmSettings(models.Model):
     """알림 봇·푸시 키(한 행, pk=1). 슈퍼유저가 관리 화면 → 알림 설정에서 고친다. 읽기는 services.alarm_settings.current()."""
