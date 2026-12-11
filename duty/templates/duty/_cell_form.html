@@ -5,7 +5,7 @@
   <label>From
     <select name="before" required>
       <option value="" disabled{% if current_members|length > 1 %} selected{% endif %}>바뀔 사람 선택</option>
-      {% for m in current_members %}<option value="{{ m.pk }}">{{ m.name }}</option>
+      {% for m in current_members %}<option value="{{ m.pk }}">{{ m.name }}{% if m.label %} ({{ m.label }}){% endif %}</option>
       {% endfor %}{% if not slot %}<option value="+">(없음 — 새로 넣기만)</option>{% endif %}
     </select>
   </label>

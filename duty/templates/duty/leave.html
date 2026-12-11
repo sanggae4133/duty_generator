@@ -1,0 +1,55 @@
+{% extends "duty/base.html" %}
+{% block title %}휴가 · NXT 당번표{% endblock %}
+{% block content %}
+<article>
+  <h3>휴가 <small>{{ board.name }}</small></h3>
+  <p><small>등록하면 근무표에 바로 반영됩니다(승인 없음). 아래 목록에서 같은 근무표 사람의 휴가를 보고 넣으세요. 이미 시작한 휴가를 줄이거나 지우려면 관리자에게 부탁하세요.</small></p>
+  <form method="post" action="?{{ qs }}">{% csrf_token %}
+    {% if admin %}<label>사람
+      <select name="user" required>
+        <option value="" disabled{% if not f.user %} selected{% endif %}>사람 선택</option>
+        {% for m in people %}<option value="{{ m.pk }}"{% if m.pk|stringformat:"s" == f.user %} selected{% endif %}>{{ m.name }}</option>
+        {% endfor %}
+      </select>
+    </label>{% endif %}
+    <label>종류
+      <select name="kind">{% for k in kinds %}<option{% if k == f.kind %} selected{% endif %}>{{ k }}</option>{% endfor %}</select>
+    </label>
+    <div class="grid">
+      <label>시작 날짜<input type="date" name="start" value="{{ f.start }}" required{% if not admin %} min="{{ today|date:'Y-m-d' }}"{% endif %}></label>
+      <label id="leave-end"{% if f.timed %} hidden{% endif %}>끝 날짜<input type="date" name="end" value="{{ f.end }}"></label>
+    </div>
+    <label><input type="checkbox" name="timed" value="1"{% if f.timed %} checked{% endif %}> 시간 휴가(반차·반반차, 하루만)</label>
+    <div class="grid" id="leave-times"{% if not f.timed %} hidden{% endif %}>
+      <label>시작 시각<input type="time" name="start_time" value="{{ f.start_time }}"></label>
+      <label>끝 시각<input type="time" name="end_time" value="{{ f.end_time }}"></label>
+    </div>
+    <label>메모<input name="note" maxlength="100" value="{{ f.note }}" placeholder="선택"></label>
+    <button>등록</button>
+  </form>
+</article>
+<nav class="leave-nav" aria-label="달 이동">
+  {% if prev %}<a class="navbtn" role="button" href="{{ prev }}" aria-label="이전 달">◀</a>{% endif %}
+  <h4>{{ title }}</h4>
+  {% if next %}<a class="navbtn" role="button" href="{{ next }}" aria-label="다음 달">▶</a>{% endif %}
+</nav>
+{% for r in rows %}
+<section class="leave-day">
+  <h5>{{ r.date|date:"n/j" }} ({{ r.weekday }})</h5>
+  <ul>{% for x in r.items %}
+    <li><b>{{ x.user.name }} {{ x.kind }}{% if x.start_time %} {{ x.start_time|time:"H:i" }}~{{ x.end_time|time:"H:i" }}{% endif %}</b>{% if x.note %} <small>{{ x.note }}</small>{% endif %}{% if x.pk in dels %}
+      <form method="post" action="{% url 'leave_delete' x.pk %}?{{ qs }}" onsubmit="return confirm('{{ x.user.name|escapejs }} {{ x.kind }}({{ x.start|date:"n/j" }}~{{ x.end|date:"n/j" }})을(를) 지울까요?')">{% csrf_token %}<button class="outline secondary">지우기</button></form>{% endif %}</li>
+  {% endfor %}</ul>
+</section>
+{% empty %}<p>이 달에 등록한 휴가가 없습니다.</p>{% endfor %}
+<script>
+  // 시간 휴가: 끝 날짜 대신 시각(끝 날짜는 시작과 같게, 서버도 그렇게 저장)
+  (() => {
+    const box = document.querySelector("input[name=timed]");
+    box.addEventListener("change", () => {
+      document.getElementById("leave-times").hidden = !box.checked;
+      document.getElementById("leave-end").hidden = box.checked;
+    });
+  })();
+</script>
+{% endblock %}

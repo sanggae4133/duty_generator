@@ -248,6 +248,7 @@ def test_swap_records_reasons_in_both_logs(pub, it_board):
 # ── 화면: 사유는 취소선·옅은 회색(변경 내역 표시를 따른다), 근무 변경 창의 사유 선택, 입력 표 안내 ──
 
 EXC = re.compile(r'<span class="lb exc"[^>]*><s><span class="tk">가</span>\(휴가\)</s></span>')
+GAP = re.compile(r'<span class="lb exc gap"[^>]*><s><span class="tk">가</span>\(휴가\)</s></span>')
 
 
 def test_roster_and_day_strike_reason_with_history(pub, it_board, client):
@@ -256,7 +257,8 @@ def test_roster_and_day_strike_reason_with_history(pub, it_board, client):
     client.force_login(m["나"])
     for url in ["/?date=2026-11-10", "/?view=month&date=2026-11-10", "/day/2026-11-10/"]:
         body = client.get(url).content.decode()
-        assert len(EXC.findall(body)) == 2, url  # 사유는 그날 그 사람 전체: 관제 칸의 가에도 그어진다
+        # 사유는 그날 그 사람 전체: 관제 칸의 가에도 그어지고, 관제 칸은 비었으니 빨강(.gap, 설계 2026-12-11-leave 결정 7)
+        assert len(EXC.findall(body)) == 1 and len(GAP.findall(body)) == 1, url
         assert 'class="rsn"' not in body, url
 
 
@@ -268,8 +270,8 @@ def test_reason_hidden_without_history(pub, it_board, client):
     RosterPref.objects.update_or_create(user=m["나"], defaults={"history": False})
     for url in ["/?date=2026-11-10", "/?view=month&date=2026-11-10"]:  # 근무표 화면: nohist 로 CSS 가 숨긴다
         assert '<div id="roster-root" class="nohist">' in client.get(url).content.decode(), url
-    body = client.get("/day/2026-11-10/").content.decode()  # 하루 화면은 서버가 뺀다
-    assert 'lb exc' not in body and 'class="tk">가<' not in body
+    body = client.get("/day/2026-11-10/").content.decode()  # 하루 화면은 서버가 뺀다(빈 관제 칸의 빨강은 남긴다)
+    assert 'class="lb exc"' not in body and body.count('class="tk">가<') == 1 and len(GAP.findall(body)) == 1
     assert 'class="tk">나<' in body or 'class="tk me">나<' in body
     assert "가 (휴가)" in client.get("/cell/2026-11-10/normal/").content.decode()
 

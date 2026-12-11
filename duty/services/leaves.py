@@ -47,10 +47,14 @@ def create(by, user, kind, start: date, end: date, start_time: time | None, end_
                                     note=note, created_by=by, created_at=now, notice_pending=True)
 
 
-def delete(by, leave_id) -> None:
+def can_delete(by, leave: Leave) -> bool:
     """본인(시작 전) 또는 그 사람 지금 근무표 관리자. 지금 근무표가 없는 사람(퇴사·부서 해제)의 휴가는 아무도 못 지운다."""
+    return bool(leave.user.is_active and leave.user.department_id) and _can_write(by, leave.user, leave.start)
+
+
+def delete(by, leave_id) -> None:
     leave = Leave.objects.select_related("user__department").filter(pk=leave_id).first()
-    if leave is None or not (leave.user.is_active and leave.user.department_id) or not _can_write(by, leave.user, leave.start):
+    if leave is None or not can_delete(by, leave):
         raise PermissionDenied("이 휴가를 지울 권한이 없습니다.")
     leave.delete()
 
@@ -69,7 +73,7 @@ def month(user, board, first_day: date) -> list[tuple[date, list[Leave]]]:
         raise PermissionDenied
     last = first_day.replace(day=calendar.monthrange(first_day.year, first_day.month)[1])
     rows = (Leave.objects.filter(user__department__board=board, user__is_active=True, start__lte=last, end__gte=first_day)
-            .select_related("user"))
+            .select_related("user__department"))
     out: dict[date, list[Leave]] = defaultdict(list)
     for x in rows:
         d = max(x.start, first_day)
