@@ -73,8 +73,8 @@ def member_schedule(board, member: User, start: date, shown=lambda cell: True,
     lunch = f" {dept.lunch_start:%H:%M}~{dept.lunch_end:%H:%M}" if dept and dept.lunch_start else ""
 
     def label(day, c):
-        if is_slot_cell(c):
-            return f"{SLOT_GROUP_NAME} {cell_label(defs, c)}"
+        if is_slot_cell(c):  # "장중관제(휴가) 08:30~09:30"
+            return f"{join_reason(SLOT_GROUP_NAME, day.label(c, member.name))} {cell_label(defs, c)}"
         span = f" {cell_start(defs, c):%H:%M}~{cell_end(defs, c):%H:%M}" if kind(c) == SHIFT else lunch
         return join_reason(cell_label(defs, c), day.label(c, member.name)) + span
 

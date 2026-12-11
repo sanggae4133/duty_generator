@@ -6,8 +6,10 @@ import pytest
 from django.utils import timezone
 
 from duty.alarms.plan import RuleSpec, plan
-from duty.models import Commute, Department, DutyAssignment, Leave, Period, User
-from duty.services import calendar, collect, publish, stats
+from duty.alarms import senders
+from duty.models import (AlarmDelivery, AlarmRule, AlarmSettings, Commute, Department, DutyAssignment, Leave, Period,
+                         TelegramAlarmProfile, User)
+from duty.services import alarm_runner, calendar, collect, leaves, publish, stats
 from duty.services.generate import run_generation
 from duty.services.roster import export_rows, member_schedule
 from duty.shifts import KEYS, Day
@@ -70,6 +72,43 @@ def test_report_names_use_label_and_resend_on_leave():
     assert again.text.startswith("[출근표 변경]") and again.content_hash == due.content_hash
 
 
+@pytest.fixture
+def alarm_env(settings, tmp_path, fixed_today, make_member, it_board, monkeypatch):
+    """보고서 규칙 하나(가상보고, 텔레그램 확인됨)와 11/16 배포 근무표. 발송은 가짜 sender."""
+    AlarmSettings.objects.update_or_create(pk=1, defaults=dict(telegram_bot_token="t"))
+    settings.SITE_URL = ""
+    settings.ALARMS_LOCK_PATH = tmp_path / "alarms.lock"
+    fixed_today(date(2026, 11, 15))
+    who, a = make_member("가상보고", user=True), make_member("가상가", user=True)
+    AlarmRule.objects.create(user=who, kind="report", board=it_board, timing="days", offset=1, at_minute=18 * 60,
+                             telegram=True, push=False, shifts=["dawn"], depts=[], types=[])
+    TelegramAlarmProfile.objects.create(user=who, chat_id="111", verified_at=timezone.now())
+    p = Period.objects.create(board=it_board, name="p", start_date=MON, end_date=MON, status=S.PUBLISHED)
+    Commute.objects.create(period=p, date=MON, member=a, shift="dawn")
+    sent = []
+    monkeypatch.setattr(senders, "telegram_send", lambda cfg, chat, text: sent.append(text) or {})
+    return a, sent
+
+
+def test_report_resends_once_on_leave_create_and_delete(alarm_env):
+    """결정 11: 휴가를 등록·삭제하면 이미 나간 보고서가 바뀐 내용으로 한 번 더 나간다(그 뒤 그대로면 다시 안 감)."""
+    a, sent = alarm_env
+    at = timezone.make_aware(SUN18)
+    alarm_runner.tick(at)
+    assert len(sent) == 1 and "새벽(06:30~) 가상가" in sent[0]
+    leave = leaves.create(a, a, "휴가", MON, MON, None, None, "", NOW)
+    alarm_runner.tick(at + timedelta(minutes=1))
+    assert len(sent) == 2 and sent[1].startswith("[출근표 변경]") and "새벽(06:30~) 가상가(휴가)" in sent[1]
+    alarm_runner.tick(at + timedelta(minutes=2))
+    assert len(sent) == 2  # 바뀐 것이 없으면 보내지 않는다
+    leaves.delete(a, leave.pk)
+    alarm_runner.tick(at + timedelta(minutes=3))
+    assert len(sent) == 3 and sent[2].startswith("[출근표 변경]") and sent[2].endswith("새벽(06:30~) 가상가")
+    alarm_runner.tick(at + timedelta(minutes=4))
+    assert len(sent) == 3
+    assert AlarmDelivery.objects.get().last_sent_cells == {"dawn": "가상가"}
+
+
 # ── DB 소비처 ──
 
 D = date(2026, 11, 10)  # 화
@@ -129,13 +168,17 @@ def test_period_duty_counts_skip_leave(pub):
 
 def test_member_schedule_and_export_show_label(pub, it_board):
     _, a = pub
-    assert member_schedule(it_board, a, D, end=D)[0][1][0] == ("normal", "정상 08:00~17:00")
+    assert member_schedule(it_board, a, D, end=D)[0][1] == [
+        ("normal", "정상 08:00~17:00"), ("slots", "장중관제 08:30~09:30"), ("slots", "장중관제 13:30~14:30")]
     assert export_rows(it_board, D, D)[0][-1] == ""
     _leave(a, D, st=T(9), et=T(13))
     _leave(a, D + timedelta(days=1), kind="교육")
     sched = dict(member_schedule(it_board, a, D))
-    assert sched[D][0] == ("normal", "정상(휴가 09:00~13:00) 08:00~17:00")
-    assert sched[D + timedelta(days=1)][0] == ("normal", "정상(교육) 08:00~17:00")  # off 칸도 남긴다
+    assert sched[D] == [("normal", "정상(휴가 09:00~13:00) 08:00~17:00"),
+                        ("slots", "장중관제(휴가 09:00~13:00) 08:30~09:30"),  # 빠진 관제 칸도 표기
+                        ("slots", "장중관제(휴가 09:00~13:00) 13:30~14:30")]
+    assert sched[D + timedelta(days=1)] == [("normal", "정상(교육) 08:00~17:00"),  # off 칸도 남긴다
+                                            ("slots", "장중관제(교육) 08:30~09:30"), ("slots", "장중관제(교육) 13:30~14:30")]
     rows = export_rows(it_board, D, None)
     assert {(r[0], r[3], r[-1]) for r in rows} == {
         (D, "정상", "휴가 09:00~13:00"), (D, "장중관제", "휴가 09:00~13:00"),
@@ -222,3 +265,20 @@ def test_publish_returns_gap_warning(make_member, it_board, lunch, admin_client_
     body = r.content.decode()
     assert "배포했습니다." in body
     assert "휴가·사유로 비는 칸: 11/16 장중관제 08:30~09:30(가상가), 11/17 점심당번. 근무표에서 바꾸세요." in body
+
+
+def test_publish_warning_only_for_dates_this_period_owns(make_member, it_board, fixed_today):
+    """덮어쓰기 시작일 앞의 날은 앞 회차가 주인이다: 거기의 공백은 이 배포의 경고에 넣지 않는다."""
+    fixed_today(date(2026, 11, 1))
+    a = make_member("가상가")
+    old = Period.objects.create(board=it_board, name="old", start_date=MON, end_date=TUE, status=S.GENERATED)
+    new = Period.objects.create(board=it_board, name="new", start_date=MON, end_date=TUE, status=S.GENERATED)
+    for p in (old, new):
+        for d in (MON, TUE):
+            Commute.objects.create(period=p, date=d, member=a, shift="normal")
+            DutyAssignment.objects.create(period=p, date=d, cell="slot0", member=a)
+    _leave(a, MON, TUE)
+    assert publish.publish(old, MON) == [
+        "휴가·사유로 비는 칸: 11/16 장중관제 08:30~09:30(가상가), 11/17 장중관제 08:30~09:30(가상가). 근무표에서 바꾸세요."]
+    assert publish.publish(new, TUE) == [  # 11/16 은 여전히 old 가 주인
+        "휴가·사유로 비는 칸: 11/17 장중관제 08:30~09:30(가상가). 근무표에서 바꾸세요."]
