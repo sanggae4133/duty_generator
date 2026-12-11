@@ -52,7 +52,8 @@ def run_generation(period: Period, seed: int | None = None, by=None) -> Generati
                 continue
             commutes[d][shift].add(code)
             if lv:
-                blocked[d] |= {(i, code) for i, x in enumerate(slots) if leave_off(lv[1:], (x.start, x.end), False)}
+                ok = leaves.open_slots(lv, slots)
+                blocked[d] |= {(i, code) for i in range(len(slots)) if i not in ok}
         members_by_type: dict = defaultdict(set)  # 그 근무표 부서 재직자. 칸별 유형 거르기는 generator 가 한다
         for typ, code in User.objects.roster().filter(department__board=period.board).values_list("type", "username"):
             members_by_type[typ].add(code)

@@ -282,3 +282,33 @@ def test_publish_warning_only_for_dates_this_period_owns(make_member, it_board, 
         "휴가·사유로 비는 칸: 11/16 장중관제 08:30~09:30(가상가), 11/17 장중관제 08:30~09:30(가상가). 근무표에서 바꾸세요."]
     assert publish.publish(new, TUE) == [  # 11/16 은 여전히 old 가 주인
         "휴가·사유로 비는 칸: 11/17 장중관제 08:30~09:30(가상가). 근무표에서 바꾸세요."]
+
+
+def test_period_duty_counts_population_skips_people_on_leave(pub, make_member):
+    """생성 후보와 같은 모집단: 회차 내내 종일 휴가이거나 시간 휴가가 그날 모든 관제 칸을 막는 사람은 빠진다."""
+    p, a = pub
+    b, c = make_member("가상나"), make_member("가상다")
+    for d in (D, D + timedelta(days=1)):
+        Commute.objects.create(period=p, date=d, member=b, shift="normal")
+        Commute.objects.create(period=p, date=d, member=c, shift="normal")
+    assert [n for n, _ in stats.period_duty_counts(p)[0]] == ["가상나", "가상다", "가상가"]
+    _leave(b, D, D + timedelta(days=1))
+    _leave(c, D, st=T(0), et=T(23, 59))  # 첫날 모든 관제 칸을 막는다
+    _leave(c, D + timedelta(days=1))
+    assert [n for n, _ in stats.period_duty_counts(p)[0]] == ["가상가"]
+    Leave.objects.filter(user=c, start=D + timedelta(days=1)).delete()  # 하루라도 후보면 남는다
+    assert [n for n, _ in stats.period_duty_counts(p)[0]] == ["가상다", "가상가"]
+
+
+def test_publish_gap_warning_caps_at_ten(make_member, it_board, fixed_today):
+    fixed_today(date(2026, 11, 1))
+    a = make_member("가상가")
+    p = Period.objects.create(board=it_board, name="p", start_date=MON, end_date=TUE, status=S.GENERATED)
+    for d in (MON, TUE):
+        Commute.objects.create(period=p, date=d, member=a, shift="normal")
+        for i in range(6):  # 이틀 × 6칸 = 12칸
+            DutyAssignment.objects.create(period=p, date=d, cell=f"slot{i}", member=a)
+    _leave(a, MON, TUE)
+    [msg] = publish.publish(p, MON)
+    assert msg.startswith("휴가·사유로 비는 칸: 11/16 장중관제 ") and msg.endswith(" 외 2칸. 근무표에서 바꾸세요.")
+    assert msg.count("(가상가)") == 10

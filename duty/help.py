@@ -106,8 +106,8 @@ def allowed(user, name: str) -> bool:
         return perms.is_admin(user) or perms.managed_departments(user).exists()
     if name == "admin":  # 영상은 IT 화면(관제·마감 단계)으로 찍었다: 관제 없는 근무표만 관리하면 '회차 운영' 글로
         return perms.stats_boards(user).exists()
-    if name == "leave":
-        return user.is_authenticated
+    if name == "leave":  # 메뉴 [휴가]도 이것을 따른다(context.nav)
+        return user.is_authenticated and bool(user.department_id or perms.is_admin(user))
     return name in ("period", "settings") and perms.is_admin(user)
 
 

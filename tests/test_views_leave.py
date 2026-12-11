@@ -243,3 +243,47 @@ def test_collapsed_slot_summary_and_legend_show_gap(client, w, pub):
         assert '<span class="lb exc gap"><s>빨간 굵은 이름</s></span> = 휴가·사유로 비는 당번 칸, 바꿔야 함' in body, url
     css = (Path(__file__).resolve().parent.parent / "duty/static/duty/app.css").read_text()
     assert ".lb.gap, .gapn {" in css
+
+
+def test_tz_aware_time_is_rejected(client, w):
+    client.force_login(w["a"])
+    r = client.post("/leave/", {"kind": "휴가", "start": "2026-11-20", "end": "2026-11-20", "timed": "1",
+                                "start_time": "09:00+09:00", "end_time": "13:00"})
+    assert r.status_code == 200 and "시각을 바르게 넣으세요." in r.content.decode()
+    assert not Leave.objects.exists()
+
+
+def test_seconds_are_dropped(client, w):
+    client.force_login(w["a"])
+    client.post("/leave/", {"kind": "휴가", "start": "2026-11-20", "end": "2026-11-20", "timed": "1",
+                            "start_time": "09:00:30", "end_time": "13:00:00.5"})
+    x = Leave.objects.get()
+    assert (x.start_time, x.end_time) == (time(9), time(13))
+
+
+def test_month_list_query_count_does_not_grow(client, w):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    client.force_login(w["admin"])
+
+    def count():
+        with CaptureQueriesContext(connection) as q:
+            assert client.get("/leave/?board=it").status_code == 200
+        return len(q)
+
+    _leave(w["b"], date(2026, 11, 20))
+    count()  # 첫 요청의 세션·캐시 쿼리는 빼고 잰다
+    one = count()
+    for day in range(21, 25):
+        _leave(w["b"], date(2026, 11, day))
+    assert count() == one
+
+
+def test_no_leave_menu_without_department_or_admin(client, w, db):
+    u = User.objects.create_user("NODEPT1", password="unused-Pw-123", name="부서없음")
+    client.force_login(u)
+    body = client.get("/me/").content.decode()
+    assert 'href="/leave/"' not in body
+    from duty import help as guide
+    assert not guide.allowed(u, "leave") and guide.allowed(w["a"], "leave") and guide.allowed(w["admin"], "leave")

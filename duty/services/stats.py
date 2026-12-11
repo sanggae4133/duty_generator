@@ -77,14 +77,19 @@ def period_duty_counts(period: Period) -> tuple[list[tuple[str, int]], int, bool
     for x in slots:
         q |= Q(shift__in=x.eligible_shifts, **({"member__type__in": x.eligible_types} if x.eligible_types else {}))
     # 회차의 출근표가 곧 그 근무표 사람(퇴사자도 출근이 있으면 0회로 남는다). 사유가 있는 출근은 생성 후보가 아니다
-    pool = Commute.objects.filter(q, period=period, reason="")
-    n: dict[str, int] = dict.fromkeys(pool.values_list("member__name", flat=True), 0)
+    pool = list(Commute.objects.filter(q, period=period, reason="").values_list("date", "shift", "member__type", "member__name"))
     # 장중관제 칸만 센다(점심당번은 횟수에 넣지 않는다, 설계 8.3)
     away = set(Commute.objects.filter(period=period).exclude(reason="").values_list("date", "member_id"))  # 사유가 있는 날은 세지 않는다
     rows = list(DutyAssignment.objects.filter(period=period, cell__startswith="slot")
                 .values_list("date", "member_id", "member__name", "cell"))
+    found = leaves.by_name({r[3] for r in pool} | {r[2] for r in rows}, period.start_date, period.end_date)
+    # 생성과 같은 휴가 규칙(leaves.open_slots): 어느 날 한 칸이라도 후보였던 사람만 모집단
+    n: dict[str, int] = {}
+    for d, shift, typ, name in pool:
+        if any(shift in slots[i].eligible_shifts and (not slots[i].eligible_types or typ in slots[i].eligible_types)
+               for i in leaves.open_slots(found.get(d, {}).get(name), slots)):
+            n[name] = 0
     # 휴가로 근무로 치지 않는 배정도 세지 않는다: 종일, 또는 시간 휴가가 그 관제 칸과 겹침(꺼진 관제 칸은 생성 범위 밖이라 시간 휴가로는 빼지 않는다)
-    found = leaves.by_name({r[2] for r in rows}, period.start_date, period.end_date)
     spans = {x.key: (x.start, x.end) for x in slots}
     for d, mid, name, cell in rows:
         lv = found.get(d, {}).get(name)

@@ -86,7 +86,10 @@ def _gap_warnings(period: Period) -> list[str]:
         for c in gaps(day):
             who = "·".join(n for n in day.members[c] if day.away(c, n))
             items.append(f"{d} {SLOT_GROUP_NAME} {cell_label(defs, c)}({who})" if is_slot_cell(c) else f"{d} {cell_label(defs, c)}")
-    return [f"휴가·사유로 비는 칸: {', '.join(items)}. 근무표에서 바꾸세요."] if items else []
+    if not items:
+        return []
+    more = f" 외 {len(items) - 10}칸" if len(items) > 10 else ""  # 화면 메시지가 너무 길지 않게 10칸까지
+    return [f"휴가·사유로 비는 칸: {', '.join(items[:10])}{more}. 근무표에서 바꾸세요."]
 
 
 @dataclass(frozen=True)

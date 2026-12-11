@@ -45,12 +45,13 @@ def _items(labels: list[str], names: list[str], removed: bool = False, why: dict
     return [_item(lb, names, removed, why) for lb in labels]
 
 
-def _why(day, cell: str) -> dict[str, tuple[str, bool, bool]]:
+def _why(day, cell: str, day_gaps: list[str]) -> dict[str, tuple[str, bool, bool]]:
     """그 칸 사람들 중 글이나 빠짐이 있는 사람 {이름: (글, 근무로 치지 않음, 빈 칸 빨강)}. 글 = 출근표 사유(그날 그 사람
-    전체라 당번 칸에도 붙는다) 또는 휴가 글(shifts.Day.label), 빨강 = 칸이 gaps 에 있고 그 사람이 away."""
+    전체라 당번 칸에도 붙는다) 또는 휴가 글(shifts.Day.label), 빨강 = 칸이 day_gaps(그날 gaps, 부르는 쪽이 하루 한 번)에
+    있고 그 사람이 away."""
     if not day:
         return {}
-    gap = cell in gaps(day)
+    gap = cell in day_gaps
     out = {}
     for n in day.members.get(cell, []):
         text, away = day.label(cell, n), day.away(cell, n)
@@ -299,8 +300,9 @@ def roster(request):
         nw = p["no_work"].get(d)
         no_work = nw is not None
         cells, here = {}, []
+        day_gaps = gaps(found) if found else []
         for x in display_order(defs):
-            why = _why(found, x.key)
+            why = _why(found, x.key, day_gaps)
             items = _items(found.cells[x.key].labels, names, why=why) if found else []
             gone = _items(found.cells[x.key].removed, names, True) if found and not no_work else []  # 근무 없음으로 지운 사람은 글이 대신한다
             for it in gone:
@@ -449,8 +451,9 @@ def _day_part(request, board: Board, d: date, home, multi: bool, page_next: str,
     bq = boards.link_query(home, board)
     sections = []
     if found:  # 근무 없음 날도 글 아래에 칸(필요한 사람을 넣는다)
+        day_gaps = gaps(found)
         for k in filter(shown, [x.key for x in display_order(defs)]):  # 출근조 먼저, 관제는 뒤에 묶어서
-            why = _why(found, k)
+            why = _why(found, k, day_gaps)
             ctx = _cell_context(defs, found, k, d, depts, types, members)
             ctx.update(
                 next=page_next + (f"#{board.code}-{k}" if multi else ""),  # 저장 뒤 이 화면 그대로(둘 이상이면 그 칸으로)

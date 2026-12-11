@@ -40,9 +40,12 @@ def _date(raw: str) -> date:
 
 def _time(raw: str) -> time:
     try:
-        return time.fromisoformat(raw)
+        t = time.fromisoformat(raw)
     except ValueError:
+        t = None
+    if t is None or t.tzinfo:  # "09:00+09:00" 같은 시간대 붙은 값은 비교·저장에서 터진다
         raise DutyError("시각을 바르게 넣으세요.")
+    return t.replace(second=0, microsecond=0)
 
 
 def _query(request, first: date) -> str:
@@ -82,7 +85,7 @@ def index(request):
     first = _first(request.GET.get("month"))
     rows = leaves.month(me, board, first)
     found = {x.pk: x for _, xs in rows for x in xs}
-    dels = {pk for pk, x in found.items() if leaves.can_delete(me, x)}
+    dels = {pk for pk, x in found.items() if leaves.can_delete(me, x, admin)}  # month() 는 이 근무표 사람만
     return render(request, "duty/leave.html", {
         "f": f, "kinds": REASONS, "people": people, "admin": admin, "today": perms.today(),
         "title": f"{first.year}년 {first.month}월", "board": board,

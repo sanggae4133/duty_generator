@@ -15,9 +15,12 @@ from ..shifts import LUNCH, REASONS, SHIFT, Day, Def, kind as cell_kind, leave_o
 MAX_DAYS = 92  # 한 번에 등록할 수 있는 달력 날 수(주말 포함)
 
 
-def _can_write(by, user, start: date) -> bool:
-    """본인(시작 날짜가 오늘 이후), 또는 그 사람 지금 근무표의 관리자. user 는 근무표 부서가 있는 사람."""
-    return (by == user and start >= perms.today()) or perms.is_board_admin(by, user.department.board)
+def _can_write(by, user, start: date, is_admin: bool | None = None) -> bool:
+    """본인(시작 날짜가 오늘 이후), 또는 그 사람 지금 근무표의 관리자. user 는 근무표 부서가 있는 사람.
+    is_admin: 그 근무표 관리자 여부를 이미 알면 넘긴다(목록에서 줄마다 묻지 않게)."""
+    if by == user and start >= perms.today():
+        return True
+    return perms.is_board_admin(by, user.department.board) if is_admin is None else is_admin
 
 
 def create(by, user, kind, start: date, end: date, start_time: time | None, end_time: time | None, note, now) -> Leave:
@@ -47,9 +50,10 @@ def create(by, user, kind, start: date, end: date, start_time: time | None, end_
                                     note=note, created_by=by, created_at=now, notice_pending=True)
 
 
-def can_delete(by, leave: Leave) -> bool:
-    """본인(시작 전) 또는 그 사람 지금 근무표 관리자. 지금 근무표가 없는 사람(퇴사·부서 해제)의 휴가는 아무도 못 지운다."""
-    return bool(leave.user.is_active and leave.user.department_id) and _can_write(by, leave.user, leave.start)
+def can_delete(by, leave: Leave, is_admin: bool | None = None) -> bool:
+    """본인(시작일이 오늘 이후) 또는 그 사람 지금 근무표 관리자. 지금 근무표가 없는 사람(퇴사·부서 해제)의 휴가는 아무도
+    못 지운다. is_admin = 그 사람 지금 근무표의 관리자 여부를 이미 알 때(_can_write)."""
+    return bool(leave.user.is_active and leave.user.department_id) and _can_write(by, leave.user, leave.start, is_admin)
 
 
 def delete(by, leave_id) -> None:
@@ -57,6 +61,14 @@ def delete(by, leave_id) -> None:
     if leave is None or not can_delete(by, leave):
         raise PermissionDenied("이 휴가를 지울 권한이 없습니다.")
     leave.delete()
+
+
+def open_slots(lv, slots: list[Def]) -> list[int]:
+    """그날 휴가 lv(by_name 값, 없으면 None)인 사람이 후보가 될 수 있는 관제 칸 순번(생성기·회차 통계 공통).
+    종일 휴가는 없음, 시간 휴가는 겹치는 칸을 뺀다."""
+    if lv and not lv[1]:
+        return []
+    return [i for i, x in enumerate(slots) if not (lv and leave_off(lv[1:], (x.start, x.end), False))]
 
 
 def can_view(user, board) -> bool:
