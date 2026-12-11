@@ -221,3 +221,25 @@ def test_cell_form_reason_reads_commute_only_and_from_shows_label(client, w, pub
     body = client.get("/cell/2026-11-10/normal/").content.decode()
     assert "가 (휴가)" in _opts(body, "before")
     assert "가" in _opts(body, "member") and "가 (휴가)" not in _opts(body, "member")
+
+
+def test_own_gap_is_red_not_me_pill(client, w, pub):
+    _leave(w["a"], D)
+    client.force_login(w["a"])
+    for url in ["/?date=2026-11-10", "/?view=month&date=2026-11-10", "/day/2026-11-10/"]:
+        body = client.get(url).content.decode()
+        assert 'class="tk me">가<' not in body, url
+        assert re.search(r'<span class="lb exc gap"[^>]*><s><span class="tk">가</span>\(휴가\)</s>', body), url
+
+
+def test_collapsed_slot_summary_and_legend_show_gap(client, w, pub):
+    client.force_login(w["b"])
+    body = client.get("/?date=2026-11-10").content.decode()
+    assert '<span class="cnt">1명 ▾</span>' in body and "gapn" not in body and "비는 당번 칸" not in body
+    _leave(w["a"], D, st=time(8), et=time(10))
+    for url in ["/?date=2026-11-10", "/?view=month&date=2026-11-10"]:
+        body = client.get(url).content.decode()
+        assert '<span class="cnt">1명</span> <b class="gapn">빈 칸 1</b> <span class="cnt">▾</span>' in body, url
+        assert '<span class="lb exc gap"><s>빨간 굵은 이름</s></span> = 휴가·사유로 비는 당번 칸, 바꿔야 함' in body, url
+    css = (Path(__file__).resolve().parent.parent / "duty/static/duty/app.css").read_text()
+    assert ".lb.gap, .gapn {" in css

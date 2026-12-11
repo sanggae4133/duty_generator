@@ -290,7 +290,7 @@ def roster(request):
             if flt:
                 it["d"], it["t"] = info.get(last, ("", ""))
             for t in it["tokens"]:
-                t["me"] = bool(me) and t["name"] == me and not t["struck"]
+                t["me"] = bool(me) and t["name"] == me and not t["struck"] and not it["away"]  # 빠진 칸은 '나' 칠 대신 회색·빨강
             here = here or (bool(me) and last == me and not it.get("rm") and not it["away"])
         return here
 
@@ -324,6 +324,9 @@ def roster(request):
             "covered": no_work and not any(c["n"] for c in cells.values()),  # 지운 사람(취소선)만 있으면 덮는다
             "edit": (p["edit_past"] if d < today else p["edit_now"]) and not other and found is not None,  # 배포된 근무표가 있는 날만
             "commute": commute, "duty": duty, "slot_n": sum(c["n"] for c in duty),
+            # 접힌 관제 요약에도 빈 칸 수(빨강), 범례의 빨강 설명은 보이는 기간에 빈 칸이 있을 때만
+            "slot_gaps": sum(1 for c in duty if any(it["gap"] for it in c["items"])),
+            "gap": any(it["gap"] for c in cells.values() for it in c["items"]),
             "mine": my_shifts, "my_slots": [c["time"] for c in duty if c["key"] in here],
         }
 
@@ -359,6 +362,7 @@ def roster(request):
         "multi": multi, "bq": sq, "sel_codes": [b.code for b in chosen] if sq else [],
         "sel_names": " + ".join(b.name for b in chosen), "page_nq": quote(page_next), "page_next": page_next,
         "view_only": view_only, "to_mine": _to_mine(chosen, home, view_only), "home_code": home.code if home else "",
+        "has_gap": any(s["gap"] for w in days for d in w for s in d["sections"]),
         "can_click": any(s["edit"] for w in days for d in w for s in d["sections"]),  # 범례 '칸을 누르면…'
         "weeks": days, "export": export,
         "my_days": sum(1 for w in days for d in w if d["my"] and not d["other"]) if view == "month" and request.user.department_id else None,  # 근무표에 없는 계정은 표시 안 함  # 스케줄 체크를 따르는 값은 roster.js 가 다시 센다

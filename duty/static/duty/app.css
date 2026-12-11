@@ -89,7 +89,7 @@ button.danger-btn:hover { background: var(--red-fill); color: #fff; }
 .memo { margin: .2rem 0 0; }
 .memo, .memo-note.filled { padding: .15rem .4rem; border-left: 3px solid var(--memo-bar); border-radius: .25rem; background: var(--memo-bg); color: var(--memo-fg); font-weight: 700; }  /* 메모 글: 노란 상자 + 왼쪽 띠(밝게·어둡게 모두 대비) */
 .exc { font-weight: 400; font-style: normal; color: var(--exc); }  /* 사유 있는 사람: "이름(사유)" 전체 취소선·회색(배경과 대비 4.5:1 이상, 변경 내역을 끄면 안 보임) */
-.lb.gap { font-weight: 700; color: var(--gap); }  /* 휴가·사유로 빈 당번 칸(shifts.gaps)의 그 사람: 취소선 그대로 빨간 굵은 글씨(밝게 #a8002a·어둡게 #ff99a8, 칸 배경·올린 칠 위 대비 4.5:1 이상). 변경 내역을 끄거나 흐리게 해도, 다른 사람 흐리게에서도 그대로 */
+.lb.gap, .gapn { font-weight: 700; color: var(--gap); }  /* 휴가·사유로 빈 당번 칸(shifts.gaps)의 그 사람: 취소선 그대로 빨간 굵은 글씨(밝게 #a8002a·어둡게 #ff99a8, 칸 배경·올린 칠 위 대비 4.5:1 이상). 변경 내역을 끄거나 흐리게 해도, 다른 사람 흐리게에서도 그대로 */
 .nowork { margin: .4rem 0 0; padding: 1.2rem .4rem; border-radius: .3rem; text-align: center; font-weight: 700; background: var(--duty-line); }
 .memo-btn { display: inline-flex; align-items: center; min-height: 44px; margin-left: .3rem; font-size: .8rem; white-space: nowrap; }
 /* 여러 근무표 겹쳐 보기(둘 이상 골랐을 때만 그린다, 근무표 통합 5단계): 구역 = 이름표 → 날 메모 → 칸.
