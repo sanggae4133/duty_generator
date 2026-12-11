@@ -8,8 +8,8 @@ from .. import perms
 from ..errors import DutyError
 from ..generator import GenerationOutput, generate_control_duty
 from ..models import Commute, Department, DutyAssignment, Period, User
-from ..shifts import LUNCH, by_key, day_spans, shift_defs, slot_defs
-from . import boards, holidays
+from ..shifts import LUNCH, by_key, day_spans, leave_off, shift_defs, slot_defs
+from . import boards, holidays, leaves
 from .periods import missing_dates, record, require_admin
 
 S = Period.Status
@@ -42,15 +42,23 @@ def run_generation(period: Period, seed: int | None = None, by=None) -> Generati
     slot_dates = [d for d in dates if d in worked]  # 출근 행이 하나도 없는 날은 후보가 없으니 관제를 만들지 않는다
     if slots:
         commutes: dict = defaultdict(lambda: defaultdict(set))
-        rows = Commute.objects.filter(period=period, reason="").exclude(date__in=skip)  # 사유가 있으면 후보가 아니다
-        for d, shift, code in rows.values_list("date", "shift", "member__username"):
+        blocked: dict = defaultdict(set)  # 시간 휴가가 겹치는 (칸 순번, 멤버 코드)
+        rows = list(Commute.objects.filter(period=period, reason="").exclude(date__in=skip)  # 사유가 있으면 후보가 아니다
+                    .values_list("date", "shift", "member__username", "member__name"))
+        found = leaves.by_name({r[3] for r in rows}, period.start_date, period.end_date)
+        for d, shift, code, name in rows:
+            lv = found.get(d, {}).get(name)
+            if lv and not lv[1]:  # 종일 휴가는 후보가 아니다
+                continue
             commutes[d][shift].add(code)
+            if lv:
+                blocked[d] |= {(i, code) for i, x in enumerate(slots) if leave_off(lv[1:], (x.start, x.end), False)}
         members_by_type: dict = defaultdict(set)  # 그 근무표 부서 재직자. 칸별 유형 거르기는 generator 가 한다
         for typ, code in User.objects.roster().filter(department__board=period.board).values_list("type", "username"):
             members_by_type[typ].add(code)
         out = generate_control_duty(
             slot_dates, commutes, dict(members_by_type), seed,
-            [(x.name, x.eligible_shifts, x.eligible_types) for x in slots],
+            [(x.name, x.eligible_shifts, x.eligible_types) for x in slots], blocked=dict(blocked),
         )  # GenerationError 전파
     else:  # 장중관제 정의가 없는 근무표는 생성기를 부르지 않는다
         out = GenerationOutput({}, {}, 0, True)
@@ -78,10 +86,16 @@ def _days(days) -> str:
 
 def _fill_lunch(period: Period, dates: list, skip: set, early) -> list[str]:
     """점심당번 = 날짜마다 가장 이른 근무조(early)에 근무로 친(사유 없는) 출근을 한 사람 전원(설계 6.3). 무작위 없음.
-    아무도 없는 날은 비우고 경고 한 줄."""
+    종일 휴가자와 시간 휴가가 그 사람 지금 부서 점심 시각과 겹치는 사람은 뺀다. 아무도 없는 날은 비우고 경고 한 줄."""
     by_day: dict = defaultdict(list)
-    rows = Commute.objects.filter(period=period, shift=early.key, reason="").exclude(date__in=skip)
-    for d, member_id in rows.order_by("date", "member__username").values_list("date", "member_id"):
+    rows = list(Commute.objects.filter(period=period, shift=early.key, reason="").exclude(date__in=skip)
+                .order_by("date", "member__username").values_list(
+                    "date", "member_id", "member__name", "member__department__lunch_start", "member__department__lunch_end"))
+    found = leaves.by_name({r[2] for r in rows}, period.start_date, period.end_date)
+    for d, member_id, name, a, b in rows:
+        lv = found.get(d, {}).get(name)
+        if lv and (not lv[1] or (a and leave_off(lv[1:], (a, b), False))):
+            continue
         by_day[d].append(member_id)
     DutyAssignment.objects.bulk_create(
         DutyAssignment(period=period, date=d, cell=LUNCH, member_id=m) for d in dates for m in by_day[d])

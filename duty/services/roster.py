@@ -66,7 +66,7 @@ def find_day(board, d: date) -> Day | None:
 
 def member_schedule(board, member: User, start: date, shown=lambda cell: True,
                     end: date | None = None) -> list[tuple[date, list[tuple[str, str]]]]:
-    """내 근무: 날마다 ["정상 08:00~17:00", "점심당번 11:30~12:30", "장중관제 08:30~09:30"]. 사유는 이름 뒤 "정상(휴가) 08:00~17:00".
+    """내 근무: 날마다 ["정상 08:00~17:00", "점심당번 11:30~12:30", "장중관제 08:30~09:30"]. 사유·휴가는 이름 뒤 "정상(휴가) 08:00~17:00"(label).
     점심당번 시각은 부서 점심 시각(없으면 이름만). 글마다 (스케줄 키, 글) — 관제 칸은 'slots'(화면이 브라우저에서 거른다)."""
     defs = boards.defs(board)
     dept = member.department
@@ -76,7 +76,7 @@ def member_schedule(board, member: User, start: date, shown=lambda cell: True,
         if is_slot_cell(c):
             return f"{SLOT_GROUP_NAME} {cell_label(defs, c)}"
         span = f" {cell_start(defs, c):%H:%M}~{cell_end(defs, c):%H:%M}" if kind(c) == SHIFT else lunch
-        return join_reason(cell_label(defs, c), day.reason(c, member.name)) + span
+        return join_reason(cell_label(defs, c), day.label(c, member.name)) + span
 
     out = []
     for day in published_days(board, start, end):
@@ -112,5 +112,5 @@ def export_rows(board, start: date, end: date | None, keep=lambda name: True, sh
                     span = _span(dept.lunch_start, dept.lunch_end) if dept else ""
                 out.append((day.date, DAY_LABELS[day.date.weekday()], board.name,
                             SLOT_GROUP_NAME if is_slot_cell(x.key) else x.name, span, n,
-                            dept.name if dept else "", day.reason(x.key, n)))
+                            dept.name if dept else "", day.label(x.key, n)))
     return out

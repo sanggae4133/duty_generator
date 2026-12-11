@@ -209,8 +209,10 @@ def period_publish(request, pid):
     start = start or min(max(perms.today(), period.start_date), period.end_date)
     try:
         if request.method == "POST":
-            publishing.publish(period, start, by=request.user)
+            warnings = publishing.publish(period, start, by=request.user)
             messages.success(request, "배포했습니다.")
+            for w in warnings:  # 휴가·사유로 비는 칸(배포는 막지 않는다)
+                messages.warning(request, w)
             return redirect("period_detail", pid)
         preview = publishing.preview_publish(period, start)
     except DutyError as e:

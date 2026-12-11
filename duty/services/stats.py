@@ -6,8 +6,8 @@ from django.db.models import Q
 
 from ..models import Board, Commute, DutyAssignment, Period, User
 from ..generator import TARGET_SPREAD
-from ..shifts import is_slot_cell, slot_defs
-from . import boards
+from ..shifts import is_slot_cell, leave_off, slot_defs
+from . import boards, leaves
 from .roster import published_days
 
 
@@ -57,14 +57,14 @@ def member_stats(board: Board, start: date | None, end: date | None):
         for cell, names in day.members.items():
             if is_slot_cell(cell):
                 for n in names:
-                    if not day.excused(n):  # 사유가 있는 날의 당번은 세지 않는다
+                    if not day.away(cell, n):  # 사유·휴가로 근무로 치지 않는 당번은 세지 않는다
                         stats.setdefault(n, MemberStat(n)).duty += 1
-    for day in days:  # 근무로 친 배정만(사유가 있으면 세지 않는다)
+    for day in days:  # 근무로 친 배정만(사유·휴가면 세지 않는다)
         for n in day.members.get("dawn", ()):  # 근무표에 그 정의가 없으면 칸도 없다
-            if n in stats and not day.excused(n):
+            if n in stats and not day.away("dawn", n):
                 stats[n].dawn += 1
         for n in day.members.get("night", ()):
-            if n in stats and not day.excused(n):
+            if n in stats and not day.away("night", n):
                 stats[n].night += 1
     rows = sorted(stats.values(), key=lambda s: (s.duty, s.name))
     return rows, _summary([s.duty for s in rows]), _summary([s.total for s in rows])
@@ -81,9 +81,16 @@ def period_duty_counts(period: Period) -> tuple[list[tuple[str, int]], int, bool
     n: dict[str, int] = dict.fromkeys(pool.values_list("member__name", flat=True), 0)
     # 장중관제 칸만 센다(점심당번은 횟수에 넣지 않는다, 설계 8.3)
     away = set(Commute.objects.filter(period=period).exclude(reason="").values_list("date", "member_id"))  # 사유가 있는 날은 세지 않는다
-    for d, mid, name in DutyAssignment.objects.filter(period=period, cell__startswith="slot").values_list("date", "member_id", "member__name"):
-        if (d, mid) not in away:
-            n[name] = n.get(name, 0) + 1
+    rows = list(DutyAssignment.objects.filter(period=period, cell__startswith="slot")
+                .values_list("date", "member_id", "member__name", "cell"))
+    # 휴가로 근무로 치지 않는 배정도 세지 않는다: 종일, 또는 시간 휴가가 그 관제 칸과 겹침(꺼진 관제 칸은 생성 범위 밖이라 시간 휴가로는 빼지 않는다)
+    found = leaves.by_name({r[2] for r in rows}, period.start_date, period.end_date)
+    spans = {x.key: (x.start, x.end) for x in slots}
+    for d, mid, name, cell in rows:
+        lv = found.get(d, {}).get(name)
+        if (d, mid) in away or (lv and (not lv[1] or (cell in spans and leave_off(lv[1:], spans[cell], False)))):
+            continue
+        n[name] = n.get(name, 0) + 1
     counts = sorted(n.items(), key=lambda x: (x[1], x[0]))
     spread = counts[-1][1] - counts[0][1] if counts else 0
     return counts, spread, spread <= TARGET_SPREAD

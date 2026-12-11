@@ -43,9 +43,10 @@ def _allowed(members_by_type: dict[str, set[str]], types: tuple[str, ...]) -> se
     return set().union(*(members_by_type.get(t, ()) for t in (types or members_by_type)))
 
 
-def _eligible(day: dict[str, set[str]], allowed: list[set[str]], slots: Slots) -> list[set[str]]:
-    # 칸별 자격 = 그 칸 자격 근무조에 출근 ∧ 그 칸 자격 유형
-    return [{m for s in shifts for m in day.get(s, ()) if m in ok} for (_, shifts, _), ok in zip(slots, allowed)]
+def _eligible(day: dict[str, set[str]], allowed: list[set[str]], slots: Slots, blocked=frozenset()) -> list[set[str]]:
+    # 칸별 자격 = 그 칸 자격 근무조에 출근 ∧ 그 칸 자격 유형, 막힌 (칸 순번, 사람)은 뺀다(시간 휴가가 겹치는 칸)
+    return [{m for s in shifts for m in day.get(s, ()) if m in ok and (i, m) not in blocked}
+            for i, ((_, shifts, _), ok) in enumerate(zip(slots, allowed))]
 
 
 def generate_control_duty(
@@ -54,10 +55,12 @@ def generate_control_duty(
     members_by_type: dict[str, set[str]],
     seed: int,
     slots: Slots,
+    blocked: dict[date, set[tuple[int, str]]] | None = None,  # 날짜 → {(칸 순번, 멤버 코드)}: 그 칸 후보에서 뺀다
 ) -> GenerationOutput:
     rng = random.Random(seed)
     allowed = [_allowed(members_by_type, types) for _, _, types in slots]
-    eligible = {d: _eligible(commutes.get(d, {}), allowed, slots) for d in dates}
+    blocked = blocked or {}
+    eligible = {d: _eligible(commutes.get(d, {}), allowed, slots, blocked.get(d, frozenset())) for d in dates}
     counts = {m: 0 for m in sorted({m for d in dates for slot in eligible[d] for m in slot})}
     assignments: dict[date, list[str]] = {}
     failures: list[SlotFailure] = []

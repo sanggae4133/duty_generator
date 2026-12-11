@@ -142,3 +142,15 @@ def test_each_slot_filters_its_own_types():
     out = generate_control_duty(DATES, c, {"개발자": set(NORMAL), "직원": staff | set(DINNER)}, seed=1, slots=slots)
     for picked in out.assignments.values():
         assert picked[0] in NORMAL and picked[1] in staff and picked[2] in DINNER  # 칸마다 그 칸의 유형만, 빈 튜플 = 전원
+
+
+def test_blocked_cells_are_not_candidates():
+    """휴가(시간 휴가가 겹치는 칸): blocked[날짜] = {(칸 순번, 멤버 코드)} 는 그 칸 후보에서만 빠진다."""
+    d = DATES[0]
+    c = {d: {"normal": {"N0", "N1", "N2"}, "dinner": set(DINNER)}}  # 딱 10명
+    for seed in range(5):
+        out = generate_control_duty([d], c, {"개발자": DEVS}, seed=seed, slots=IT_SLOTS, blocked={d: {(0, "N0"), (0, "N2")}})
+        assert out.assignments[d][0] == "N1" and {"N0", "N2"} <= set(out.assignments[d])
+    with pytest.raises(GenerationError) as e:
+        generate_control_duty([d], c, {"개발자": DEVS}, seed=1, slots=IT_SLOTS, blocked={d: {(0, "N0"), (0, "N1"), (0, "N2")}})
+    assert e.value.failures == [SlotFailure(d, 0, 0)]
