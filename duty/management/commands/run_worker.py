@@ -5,6 +5,7 @@
 - 상태 점검: 5분마다(health.check)
 - 근무 변경 알림: 매분(change_notice.tick)
 - 메모 알림: 매분(memo_notice.tick)
+- 휴가 알림: 매분(leave_notice.tick, 휴가로 빈 칸이 생기면 관리자에게)
 - 새 제보 알림: 매분(feedback.tick, 쌓인 제보를 모아 슈퍼유저에게 한 통)
 - 정기 알림 발송: 매분(alarm_runner.tick)
 한 작업이 실패해도 로그만 남기고 다른 작업과 다음 바퀴는 계속 돈다.
@@ -20,7 +21,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from duty.logging import log_to_file
-from duty.services import alarm_runner, backup, change_notice, feedback, health, holidays, memo_notice
+from duty.services import alarm_runner, backup, change_notice, feedback, health, holidays, leave_notice, memo_notice
 
 log = logging.getLogger("duty.worker")
 HEALTH_EVERY = timedelta(minutes=5)
@@ -35,6 +36,7 @@ def run_round(now, health_due=True) -> None:
         jobs.append(("health", health.check))
     jobs.append(("changes", change_notice.tick))  # 내 근무가 바뀌면 알림: 정기 알림보다 먼저('바로' 가게)
     jobs.append(("memos", memo_notice.tick))  # 메모 알림(관리자가 켠 근무표만)
+    jobs.append(("leaves", leave_notice.tick))  # 휴가로 빈 관제·점심당번 알림(관리자에게)
     jobs.append(("feedback", feedback.tick))  # 새 제보 알림(슈퍼유저에게)
     jobs.append(("alarms", alarm_runner.tick))
     for name, job in jobs:
