@@ -10,7 +10,7 @@ from ..shifts import (
     DAY_LABELS, SHIFT, SLOT_GROUP, SLOT_GROUP_NAME, Cell, Day, Log, cell_end, cell_label, cell_start, chain, display_order,
     is_slot_cell, join_reason, kind, ordered,
 )
-from . import boards
+from . import boards, leaves
 
 def published_days(board, start: date | None = None, end: date | None = None) -> list[Day]:
     """그 근무표에서 주인(boards.owners)이 있는 평일마다 Day 하나. 주인 회차의 행·기록만 쓴다(행이 없으면 빈 칸).
@@ -18,7 +18,8 @@ def published_days(board, start: date | None = None, end: date | None = None) ->
     owner_id = {d: p.pk for d, p in boards.owners(board, start, end).items()}
     if not owner_id:
         return []
-    keys = [x.key for x in ordered(boards.defs(board))]
+    defs = boards.defs(board)
+    keys = [x.key for x in ordered(defs)]
     rng = {"period_id__in": set(owner_id.values()), "date__gte": min(owner_id), "date__lte": max(owner_id)}
 
     names: dict[tuple[date, str], list[str]] = defaultdict(list)
@@ -54,6 +55,7 @@ def published_days(board, start: date | None = None, end: date | None = None) ->
             members[cell] = current
             replaced.update({(cell, name): prev for name, prev in rep.items()})
         days.append(Day(d, owner_id[d], cells, members, replaced, reasons[d]))
+    leaves.effects(days, defs)  # 휴가: 그 시간의 근무로 치지 않는 칸(off)과 표시 글(notes)
     return days
 
 

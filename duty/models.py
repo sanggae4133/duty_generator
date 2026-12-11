@@ -571,6 +571,35 @@ class Feedback(models.Model):
         return f"제보 {self.pk}"
 
 
+class Leave(models.Model):
+    """휴가(설계 2026-12-11-leave): 사람에 붙고(근무표 칸 없음) 근무표를 읽을 때(roster.published_days)·생성·회차 통계가
+    함께 읽는다. 시각이 비면 종일, 있으면 하루짜리 시간 휴가. 쓰기는 services/leaves.py."""
+    user = models.ForeignKey("User", on_delete=models.PROTECT, related_name="leaves", verbose_name="사람")
+    kind = models.CharField("종류", max_length=4, choices=[(r, r) for r in REASONS], default=REASONS[0])
+    start = models.DateField("시작")
+    end = models.DateField("끝")
+    start_time = models.TimeField("시작 시각", null=True, blank=True)
+    end_time = models.TimeField("끝 시각", null=True, blank=True)
+    note = models.CharField("메모", max_length=100, blank=True)
+    created_by = models.ForeignKey("User", on_delete=models.PROTECT, related_name="+", verbose_name="등록한 사람")
+    created_at = models.DateTimeField("등록한 때")
+    notice_pending = models.BooleanField("알림 대기", default=False)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "휴가"
+        constraints = [
+            _one_of("kind", REASONS, "leave_kind_valid"),
+            models.CheckConstraint(name="leave_dates_order", condition=Q(end__gte=F("start"))),
+            models.CheckConstraint(name="leave_times", condition=(
+                Q(start_time__isnull=True, end_time__isnull=True)
+                | Q(start_time__isnull=False, end_time__isnull=False, start_time__lt=F("end_time"), start=F("end")))),
+        ]
+        indexes = [models.Index(fields=["user", "start"]), models.Index(fields=["start", "end"])]
+
+    def __str__(self):
+        return f"휴가 {self.pk}"
+
+
 class AlarmSettings(models.Model):
     """알림 봇·푸시 키(한 행, pk=1). 슈퍼유저가 관리 화면 → 알림 설정에서 고친다. 읽기는 services.alarm_settings.current()."""
     telegram_bot_token = models.CharField(

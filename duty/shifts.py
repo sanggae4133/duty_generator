@@ -206,7 +206,10 @@ class Day:
     cells: dict[str, Cell]
     members: dict[str, list[str]]
     replaced: dict[tuple[str, str], str]
-    reasons: dict[tuple[str, str], str] = field(default_factory=dict)  # (칸, 이름) → 사유. 있으면 근무로 치지 않는다
+    reasons: dict[tuple[str, str], str] = field(default_factory=dict)  # (칸, 이름) → 출근표 사유. 있으면 근무로 치지 않는다
+    # 휴가(Leave, services.leaves.effects 가 채운다): 근무로 치지 않는 (칸, 이름)과 이름 → 표시 글("휴가"·"휴가 09:00~13:00")
+    off: set[tuple[str, str]] = field(default_factory=set)
+    notes: dict[str, str] = field(default_factory=dict)
 
     def excused(self, name: str) -> bool:
         """그날 어느 근무조 배정에든 사유가 있으면 그 사람은 그날 전체를 근무로 치지 않는다(모든 칸)."""
@@ -215,6 +218,31 @@ class Day:
     def reason(self, cell: str, name: str) -> str:
         """칸에 보일 사유: 그 칸의 사유, 없으면 그 사람의 그날 다른 사유."""
         return self.reasons.get((cell, name)) or next((w for (_, n), w in self.reasons.items() if n == name), "")
+
+    def away(self, cell: str, name: str) -> bool:
+        """그 칸에서 근무로 치지 않는가: 출근표 사유(그날 모든 칸) 또는 휴가."""
+        return self.excused(name) or (cell, name) in self.off
+
+    def label(self, cell: str, name: str) -> str:
+        """이름 뒤에 보일 글: 출근표 사유가 이기고, 없으면 휴가 글."""
+        return self.reason(cell, name) or self.notes.get(name, "")
+
+
+def leave_off(leave_span: tuple[time, time], cell_span: tuple[time, time], is_shift: bool) -> bool:
+    """시간 휴가가 칸을 근무로 치지 않게 하는가. 반열린 구간 [시작, 끝): 근무조는 전체를 덮을 때만, 당번 칸은 겹치면."""
+    (ls, le), (cs, ce) = leave_span, cell_span
+    return ls <= cs and le >= ce if is_shift else ls < ce and cs < le
+
+
+def gaps(day: Day) -> list[str]:
+    """실제로 비게 된 당번 칸(KEYS 순): 관제 칸은 그 칸 사람이 근무로 치지 않음, 점심당번은 원래 있던 사람이 모두 그렇게 됨.
+    출근표 사유로 생긴 것도 든다."""
+    out = []
+    for cell, names in day.members.items():
+        away = [day.away(cell, n) for n in names]
+        if (is_slot_cell(cell) and any(away)) or (cell == LUNCH and away and all(away)):
+            out.append(cell)
+    return out
 
 
 def chain(current: list[str], logs: list[Log]) -> tuple[list[str], list[str], dict[str, str]]:
