@@ -81,5 +81,56 @@ def test_stale_pending_is_claimed_not_sent_and_past_days_not_counted(world):
     _duty(p, a)
     _leave(a, admin, at=NOW - timedelta(days=2))
     assert leave_notice.tick(NOW) == 0 and sent == [] and not Leave.objects.filter(notice_pending=True).exists()
+
+
+def test_past_leave_not_notified(world):
+    p, a, b, admin, second, sent = world
+    _duty(p, a)
+    later = NOW + timedelta(days=2)  # 휴가 날(11/10)이 지났고 등록은 방금(1일 규칙과 무관)
+    _leave(a, admin, at=later)
+    assert leave_notice.tick(later) == 0 and sent == []
+
+
+def test_inactive_owner_still_notified(world):
+    p, a, b, admin, second, sent = world
+    _duty(p, a)
+    User.objects.filter(pk=a.pk).update(is_active=False)
     _leave(a, admin)
-    assert leave_notice.tick(NOW + timedelta(days=2)) == 0  # 휴가 날(11/10)이 지났다
+    assert leave_notice.tick(NOW) == 1 and "11/10 장중관제" in sent[0][1]
+
+
+def test_recipient_negatives(world, make_member, ops_board):
+    p, a, b, admin, second, sent = world
+    _duty(p, a)
+    member = make_member("가상다", user=True)
+    other = User.objects.create_user("ops_admin", password="unused-Pw-123", name="타팀관리자")
+    other.groups.add(ops_board.admin_group)
+    gone = User.objects.create_user("gone_admin", password="unused-Pw-123", name="퇴사관리자", is_active=False)
+    gone.groups.add(second.groups.first())
+    for u, chat in ((member, "1"), (other, "2"), (gone, "3")):
+        TelegramAlarmProfile.objects.create(user=u, chat_id=chat, verified_at=NOW)
+    _leave(a, admin)
+    leave_notice.tick(NOW)
+    assert [c for c, _ in sent] == ["98"]
+
+
+def test_logs_have_no_name_or_body(world, monkeypatch, caplog):
+    from duty.alarms import senders
+    p, a, b, admin, second, sent = world
+    _duty(p, a)
+    caplog.set_level("DEBUG")
+    _leave(a, admin)
+    leave_notice.tick(NOW)
+    monkeypatch.setattr("duty.alarms.senders.telegram_send", lambda *x: (_ for _ in ()).throw(senders.SendError("가상가 실패")))
+    _leave(a, admin, start=D + timedelta(days=1))
+    DutyAssignment.objects.create(period=p, date=D + timedelta(days=1), cell="slot0", member=a)
+    Commute.objects.create(period=p, date=D + timedelta(days=1), member=a, shift="normal")
+    leave_notice.tick(NOW)
+    assert "leave notices" in caplog.text or "failed" in caplog.text
+    assert "가상가" not in caplog.text and "근무표에서" not in caplog.text
+
+
+def test_message_exact():
+    from duty.alarms import messages
+    assert messages.leave_notice("가상가", "휴가", ["11/20 장중관제 08:30~09:30", "11/21 점심당번"]) == (
+        "휴가", "[NXT 당번표] 가상가 휴가: 11/20 장중관제 08:30~09:30, 11/21 점심당번. 근무표에서 바꿔 주세요.")

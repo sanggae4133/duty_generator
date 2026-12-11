@@ -40,7 +40,7 @@ def tick(now) -> int:
         if not Leave.objects.filter(pk=r.pk, notice_pending=True).update(notice_pending=False):
             continue
         board = r.user.department.board if r.user.department_id else None
-        if board is None or not r.user.is_active or r.created_at < now - FRESH or r.end < today:
+        if board is None or r.created_at < now - FRESH or r.end < today:
             continue
         found = _items(r, board, today)
         if not found:
