@@ -289,24 +289,37 @@ def test_published_timed_covers_shift(make_member):
     assert _day_of().off == {("normal", "가상가")}
 
 
-def test_published_retired_moved_weekend(make_member, ops_board):
-    a, b = make_member("가상가"), make_member("가상나")
-    p = _published(D, D + timedelta(days=6))
-    for d in (D, D + timedelta(days=6)):
-        Commute.objects.create(period=p, date=d, member=a, shift="normal")
+def test_published_retired(make_member):
+    a = make_member("가상가")
+    p = _published()
+    Commute.objects.create(period=p, date=D, member=a, shift="normal")
     _leave(a, D)
-    _leave(a, date(2026, 11, 14), date(2026, 11, 15))  # 주말: 근무표에 날이 없다
     a.is_active = False
     a.save()
     assert ("normal", "가상가") in _day_of().off  # 퇴사자 휴가도 읽는다
-    assert _day_of(d=D + timedelta(days=6)).off == set()
-    # 다른 근무표로 옮긴 사람의 휴가는 새 근무표에 적용
+
+
+def test_published_weekend_leave_has_no_effect(make_member):
+    a = make_member("가상가")
+    fri, sat, sun, mon = (date(2026, 11, 13) + timedelta(days=i) for i in range(4))
+    p = _published(D, mon)
+    for d in weekdays(D, mon):
+        Commute.objects.create(period=p, date=d, member=a, shift="normal")
+    _leave(a, sat, sun)
+    days = published_days(boards.it_board(), D, mon)
+    assert [x.date for x in days] == weekdays(D, mon)  # 주말 날짜는 없다
+    assert all(x.off == set() and x.notes == {} for x in days)  # 금·월에도 번지지 않는다
+
+
+def test_published_leave_follows_department_move(make_member, ops_board):
+    b = make_member("가상나")
+    _leave(b, D)  # IT 부서일 때 등록
     b.department, b.type = Department.objects.get(code="OPS"), "직원"
     b.save()
     q = _published(board=ops_board)
     Commute.objects.create(period=q, date=D, member=b, shift="dawn")
-    _leave(b, D)
-    assert _day_of(ops_board).off == {("dawn", "가상나")}
+    day = _day_of(ops_board)
+    assert day.off == {("dawn", "가상나")} and day.label("dawn", "가상나") == "휴가"
 
 
 def test_effects_queries_do_not_grow_with_days(make_member, lunch):
