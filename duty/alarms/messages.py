@@ -115,3 +115,8 @@ def push_body(text: str) -> str:
 
 def clip_bytes(text: str, limit: int = 1000) -> str:
     return text if len(text.encode()) <= limit else text.encode()[: limit - 3].decode(errors="ignore") + "..."
+
+
+def leave_notice(name: str, kind: str, items: list[str]) -> tuple[str, str]:
+    """휴가 때문에 빈 칸이 생겼을 때 관리자에게(제목, 본문). items = ['11/20 장중관제 08:30~09:30', '11/21 점심당번']."""
+    return "휴가", f"[NXT 당번표] {name} {kind}: {', '.join(items)}. 근무표에서 바꿔 주세요."

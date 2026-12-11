@@ -7,7 +7,8 @@ from django.utils import timezone
 
 from ..errors import DutyError
 from ..models import ChangeLog, Commute, DutyAssignment, Period, PeriodEvent, User
-from . import boards, memos
+from ..shifts import SLOT_GROUP_NAME, cell_label, gaps, is_slot_cell
+from . import boards, memos, roster
 from .periods import record, require_admin
 
 S = Period.Status
@@ -53,7 +54,8 @@ _MODELS = {"c": (Commute, ("shift", "reason")), "a": (DutyAssignment, ("cell",))
 
 
 @transaction.atomic
-def publish(period: Period, overwrite_from: date, by=None) -> None:
+def publish(period: Period, overwrite_from: date, by=None) -> list[str]:
+    """배포한다. 돌려주는 값은 배포 뒤 보일 경고(휴가·사유로 비는 칸, 막지 않는다)."""
     require_admin(period, by)
     period.refresh_from_db()  # 화면이 트랜잭션 밖에서 읽은 상태를 믿지 않는다(동시 배포)
     _validate(period, overwrite_from)
@@ -70,6 +72,24 @@ def publish(period: Period, overwrite_from: date, by=None) -> None:
     period.publish_undo = undo
     period.save()
     record(period, S.GENERATED, by, f"덮어쓰기 시작일 {overwrite_from.isoformat()}")
+    return _gap_warnings(period)
+
+
+def _gap_warnings(period: Period) -> list[str]:
+    """배포한 날(이 회차가 주인인 날)의 공백 칸(shifts.gaps: 휴가·출근표 사유) 한 줄. 관제 칸은 빠진 사람 이름도."""
+    defs = boards.defs(period.board)
+    items = []
+    for day in roster.published_days(period.board, period.overwrite_from, period.end_date):
+        if day.period_id != period.pk:
+            continue
+        d = f"{day.date.month}/{day.date.day}"
+        for c in gaps(day):
+            who = "·".join(n for n in day.members[c] if day.away(c, n))
+            items.append(f"{d} {SLOT_GROUP_NAME} {cell_label(defs, c)}({who})" if is_slot_cell(c) else f"{d} {cell_label(defs, c)}")
+    if not items:
+        return []
+    more = f" 외 {len(items) - 10}칸" if len(items) > 10 else ""  # 화면 메시지가 너무 길지 않게 10칸까지
+    return [f"휴가·사유로 비는 칸: {', '.join(items[:10])}{more}. 근무표에서 바꾸세요."]
 
 
 @dataclass(frozen=True)

@@ -175,7 +175,7 @@ def can_rotate(dept: Department) -> bool:
 
 
 def _base(period: Period, table: CommuteTable, dates: list[date]) -> dict[date, dict[str, tuple[str, str]]]:
-    """채우기의 기준 {날짜: {이름: (근무조, 사유)}}(설계 6.2): 회차 기간 안의 날은 지금 화면의 표(table, 저장 전 고친 것 포함),
+    """채우기의 기준 {날짜: {이름: (근무조, 사유)}}(설계 6.2, 사유가 있으면 근무로 치지 않은 것): 회차 기간 안의 날은 지금 화면의 표(table, 저장 전 고친 것 포함),
     밖의 날은 배포된 근무표(그날의 주인 회차)."""
     inside = [d for d in dates if period.start_date <= d <= period.end_date]
     out = {d: {name: (k, why) for k, names in table.get(d, {}).items() for name, why in map(split_reason, names)}
@@ -184,7 +184,7 @@ def _base(period: Period, table: CommuteTable, dates: list[date]) -> dict[date, 
     if outside:
         for day in roster.published_days(period.board, min(outside), max(outside)):
             if day.date in outside:
-                out[day.date] = {n: (k, day.reason(k, n)) for k in SHIFT_KEYS for n in day.members.get(k, [])}
+                out[day.date] = {n: (k, day.label(k, n) if day.away(k, n) else "") for k in SHIFT_KEYS for n in day.members.get(k, [])}
     return out
 
 

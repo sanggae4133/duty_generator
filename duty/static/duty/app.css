@@ -9,7 +9,7 @@
   --pico-primary-background: #2b1b40; --pico-primary-hover-background: #3f2a5e; --pico-primary-border: #2b1b40;
   --pico-primary-hover-border: #3f2a5e; --pico-primary-focus: rgba(75, 47, 127, .35); --pico-primary-inverse: #fff;
   --nxt-red: #e50038; --day-line: #9aa4b1; --duty-line: #dfe3e8; --chg: #e91e63; --pill-collect: #8a5300; --logo-filter: none;
-  --memo-bg: #fff3cd; --memo-bar: #e0a100; --memo-fg: #3d2a00; --exc: #4b515b; --cell-hover: rgba(75, 47, 127, .15);
+  --memo-bg: #fff3cd; --memo-bar: #e0a100; --memo-fg: #3d2a00; --exc: #4b515b; --gap: #a8002a; --cell-hover: rgba(75, 47, 127, .15);
   --today: #1d4ed8; --today-bg: #dbeafe; --red-fill: #e50038; --today-fill: #1d4ed8; --sec-bg: #f8f9fc; --sec-line: #d5dae6; --we-bg: #eef0f5; --mine-line: #e8a3ad; --dim-fg: #b9bfca;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme=light]) {
@@ -17,7 +17,7 @@
   --pico-primary-background: #6a4fb0; --pico-primary-hover-background: #7c62c2; --pico-primary-border: #6a4fb0;
   --pico-primary-hover-border: #7c62c2; --pico-primary-focus: rgba(196, 178, 240, .35); --pico-primary-inverse: #fff;
   --nxt-red: #ff4d73; --day-line: #7d8896; --duty-line: #3a424d; --chg: #ff4081; --pill-collect: #f0a948;
-  --memo-bg: #3b3013; --memo-bar: #f0b429; --memo-fg: #ffe7a3; --exc: #a3abb8; --cell-hover: rgba(196, 178, 240, .15);
+  --memo-bg: #3b3013; --memo-bar: #f0b429; --memo-fg: #ffe7a3; --exc: #a3abb8; --gap: #ff99a8; --cell-hover: rgba(196, 178, 240, .15);
   --today: #3b82f6; --today-bg: rgba(59, 130, 246, .25); --red-fill: #d6003a; --today-fill: #1d4ed8; --sec-bg: rgba(255, 255, 255, .03); --sec-line: #3a424d; --we-bg: rgba(255, 255, 255, .05); --mine-line: #a65a6b; --dim-fg: #5a616d;
   --logo-filter: brightness(0) invert(1);  /* BI: 어두운 배경은 흰색 단색 */
 } }
@@ -26,7 +26,7 @@
   --pico-primary-background: #6a4fb0; --pico-primary-hover-background: #7c62c2; --pico-primary-border: #6a4fb0;
   --pico-primary-hover-border: #7c62c2; --pico-primary-focus: rgba(196, 178, 240, .35); --pico-primary-inverse: #fff;
   --nxt-red: #ff4d73; --day-line: #7d8896; --duty-line: #3a424d; --chg: #ff4081; --pill-collect: #f0a948;
-  --memo-bg: #3b3013; --memo-bar: #f0b429; --memo-fg: #ffe7a3; --exc: #a3abb8; --cell-hover: rgba(196, 178, 240, .15);
+  --memo-bg: #3b3013; --memo-bar: #f0b429; --memo-fg: #ffe7a3; --exc: #a3abb8; --gap: #ff99a8; --cell-hover: rgba(196, 178, 240, .15);
   --today: #3b82f6; --today-bg: rgba(59, 130, 246, .25); --red-fill: #d6003a; --today-fill: #1d4ed8; --sec-bg: rgba(255, 255, 255, .03); --sec-line: #3a424d; --we-bg: rgba(255, 255, 255, .05); --mine-line: #a65a6b; --dim-fg: #5a616d;
   --logo-filter: brightness(0) invert(1);  /* BI: 어두운 배경은 흰색 단색 */
 }
@@ -89,6 +89,7 @@ button.danger-btn:hover { background: var(--red-fill); color: #fff; }
 .memo { margin: .2rem 0 0; }
 .memo, .memo-note.filled { padding: .15rem .4rem; border-left: 3px solid var(--memo-bar); border-radius: .25rem; background: var(--memo-bg); color: var(--memo-fg); font-weight: 700; }  /* 메모 글: 노란 상자 + 왼쪽 띠(밝게·어둡게 모두 대비) */
 .exc { font-weight: 400; font-style: normal; color: var(--exc); }  /* 사유 있는 사람: "이름(사유)" 전체 취소선·회색(배경과 대비 4.5:1 이상, 변경 내역을 끄면 안 보임) */
+.lb.gap, .gapn { font-weight: 700; color: var(--gap); }  /* 휴가·사유로 빈 당번 칸(shifts.gaps)의 그 사람: 취소선 그대로 빨간 굵은 글씨(밝게 #a8002a·어둡게 #ff99a8, 칸 배경·올린 칠 위 대비 4.5:1 이상). 변경 내역을 끄거나 흐리게 해도, 다른 사람 흐리게에서도 그대로 */
 .nowork { margin: .4rem 0 0; padding: 1.2rem .4rem; border-radius: .3rem; text-align: center; font-weight: 700; background: var(--duty-line); }
 .memo-btn { display: inline-flex; align-items: center; min-height: 44px; margin-left: .3rem; font-size: .8rem; white-space: nowrap; }
 /* 여러 근무표 겹쳐 보기(둘 이상 골랐을 때만 그린다, 근무표 통합 5단계): 구역 = 이름표 → 날 메모 → 칸.
@@ -144,6 +145,7 @@ s { text-decoration-thickness: 2px; }
 .hl1, .hl2, .hl3 { font-weight: bold; padding: 0 .25em; border-radius: .25em; color: #000; }
 .hl1 { background: #ffeb3b; } .hl2 { background: #81d4fa; } .hl3 { background: #aed581; }
 .exc .hl1, .exc .hl2, .exc .hl3 { font-weight: 400; color: #3d424a; }  /* 사유 있는 사람은 강조 칠을 해도 회색 글씨(밝은 칠 위라 두 모드 같은 색, 대비 6:1 이상) */
+.gap .hl1, .gap .hl2, .gap .hl3 { font-weight: 700; color: #a00028; }  /* 빈 칸 사람은 밝은 강조 칠 위 빨강(두 모드 같은 색, 대비 5:1 이상) */
 .swatch { display: inline-block; width: .9rem; height: .9rem; border-radius: .25em; vertical-align: middle; outline: 1px solid rgba(0,0,0,.25); }
 /* 상단바: 위 줄 = 로고 + 계정, 아래 줄 = 메뉴 알약(좁으면 여러 줄로 — 숨은 메뉴가 없게) */
 .topbar { border-bottom: 1px solid var(--duty-line); margin-bottom: 1rem; }
@@ -209,17 +211,17 @@ svg.ic { width: 1.15em; height: 1.15em; flex: none; fill: none; stroke: var(--k)
 table.roster .line { display: flex; flex-wrap: wrap; gap: .1rem .55rem; }
 table.roster .cm, #mday .cm { display: none; }  /* 쉼표 대신 간격(숨긴 이름 뒤에 쉼표가 남지 않게) */
 .x { display: none !important; }
-.nohist .rm, .nohist .lb.exc, .nohist .tk.old, .nohist .ar, .nohist .legend .h { display: none; }
+.nohist .rm, .nohist .lb.exc:not(.gap), .nohist .tk.old, .nohist .ar, .nohist .legend .h { display: none; }
 .nohist .chg { font-weight: inherit; font-style: normal; color: inherit; }
 /* 흐리게(필터의 셋째 상태): 부서·유형은 이름만, 스케줄은 그 근무조 칸 전체, 변경 내역은 지난 이름·화살표·빠진 사람·사유 */
-.lb.dm .tk:not(.me):not(.hl1):not(.hl2):not(.hl3), .lb.dm .ar { color: var(--dim-fg); }
+.lb.dm:not(.gap) .tk:not(.me):not(.hl1):not(.hl2):not(.hl3), .lb.dm:not(.gap) .ar { color: var(--dim-fg); }
 .sec.dm { opacity: .35; filter: grayscale(1); }  /* 회색조 + 투명도: 근무조 색 띠·아이콘까지 빠져 보통 칸과 한눈에 구별된다 */
-.histdim .tk.old, .histdim .ar, .histdim .lb.rm, .histdim .lb.exc { opacity: .35; }
+.histdim .tk.old, .histdim .ar, .histdim .lb.rm, .histdim .lb.exc:not(.gap) { opacity: .35; }
 .histdim .chg { font-weight: inherit; color: inherit; }
 .dimbox { display: inline-block; width: .9em; height: .9em; vertical-align: -.1em; border-radius: .2em; background: linear-gradient(transparent 42%, #fff 42%, #fff 58%, transparent 58%) center / 60% 100% no-repeat, var(--pico-primary-background); }  /* 체크 상자 흐리게(indeterminate)와 같은 모양: 채운 상자 + 흰 가로줄 */
 .tk.me { padding: 0 .3em; border-radius: .3em; background: var(--red-fill); color: #fff; font-weight: 800; }
 .tk.me s { color: #fff; }
-.dim .tk:not(.me):not(.hl1):not(.hl2):not(.hl3), .dim .lb:not(:has(.me)) .ar { color: var(--dim-fg); }  /* 나·검색 강조만 빼고 모두(바뀐 근무는 기울임 모양만 남는다) */
+.dim .lb:not(.gap) .tk:not(.me):not(.hl1):not(.hl2):not(.hl3), .dim .lb:not(:has(.me)):not(.gap) .ar { color: var(--dim-fg); }  /* 나·검색 강조만 빼고 모두(바뀐 근무는 기울임 모양만 남는다) */
 .mychip { margin-left: .3rem; padding: 0 .4rem; border-radius: .3rem; background: var(--red-fill); color: #fff; font-size: .8rem; font-weight: 700; white-space: nowrap; }
 .mdot { display: none; }
 details.slot { margin-bottom: 0; }
@@ -276,3 +278,11 @@ form.memo-edit fieldset.aud .pick { display: none; margin-top: .3em; }
 form.memo-edit fieldset.aud:has(input[value=pick]:checked) .pick { display: block; }
 details.memo-item, details.memo-new { margin-bottom: .6rem; }
 form.memo-edit:has(input[name=audience]:not([value=all]):checked) label.nw { display: none; }  /* 근무 없음은 전체 공개만 */
+/* 휴가 화면: 달 이동 한 줄, 날짜마다 목록(달력 격자 없음) */
+.leave-nav { display: flex; align-items: center; gap: .5rem; margin: 1rem 0 .5rem; }
+.leave-nav h4 { margin: 0; }
+.leave-nav a.navbtn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 .7rem; }
+.leave-day h5 { margin: .8rem 0 .2rem; }
+.leave-day ul { margin: 0; }
+.leave-day form { display: inline; margin: 0; }
+.leave-day button { width: auto; margin: 0 0 0 .4rem; padding: .1rem .6rem; font-size: .85rem; }

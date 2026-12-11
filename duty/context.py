@@ -16,7 +16,10 @@ def nav(request):
         return out
     out["feedback_url"] = reverse("feedback") + "?" + urlencode({"from": request.path})
     out["can_collect"] = perms.managed_departments(user).exists()
-    items = [("근무표", "/", ("/day/", "/cell/")), ("내 근무", "/me/", ()), ("알림·캘린더", "/alarms/", ())]
+    items = [("근무표", "/", ("/day/", "/cell/")), ("내 근무", "/me/", ())]
+    if guide.allowed(user, "leave"):  # 휴가 목록을 볼 근무표가 있는 사람만(부서가 있거나 어느 근무표의 관리자)
+        items.append(("휴가", "/leave/", ()))
+    items.append(("알림·캘린더", "/alarms/", ()))
     if out["can_collect"]:
         items.append(("출근표 입력", "/collect/", ()))
     if perms.is_admin(user):  # 어느 근무표든 관리 그룹 멤버(스태프 표시는 관리자 판정에 쓰지 않는다)

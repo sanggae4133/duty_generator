@@ -17,7 +17,7 @@ from ..services import boards, changes, holidays, memo_notice, memos, prefs
 from ..services.roster import export_rows, find_day, member_schedule, published_days
 from ..shifts import (
     DAY_LABELS, DEVELOPER, LUNCH, REASONS, SHIFT, SLOT, SLOT_GROUP, STAFF, by_key, cell_label, display_order, is_slot_cell,
-    kind, lunch_defs, ordered, shift_defs, slot_defs,
+    gaps, kind, lunch_defs, ordered, shift_defs, slot_defs,
 )
 from .common import HIGH, LOW, date_param, int_param, safe_next
 
@@ -27,25 +27,37 @@ def last_name(label: str) -> str:
     return label.split(">")[-1].strip().lstrip("+")
 
 
-def _item(label: str, names: list[str], removed: bool = False, reasons: dict[str, str] | None = None) -> dict:
+def _item(label: str, names: list[str], removed: bool = False, why: dict[str, tuple[str, bool, bool]] | None = None) -> dict:
     """라벨(A, A>B>C, +B)을 이름 토큰으로 나눈다. 마지막 이름 앞은 취소선, hl은 검색어 번호(1..3).
-    reason = 지금 배정된(마지막) 사람의 사유. 있으면 "이름(사유)" 전체를 긋고 옅은 회색(변경 내역을 끄면 _visible 이 숨긴다)."""
+    지금 배정된(마지막) 사람의 _why 값: reason = 이름 뒤 글(출근표 사유·휴가), away 면 "이름(글)" 전체를 긋고 옅은 회색
+    (변경 내역을 끄면 _visible·CSS 가 숨긴다), gap 이면 빈 칸이라 빨간 굵은 글씨(숨기지 않는다)."""
     parts = [p.strip().lstrip("+") for p in label.split(">")]
     tokens = [
         {"name": n, "struck": removed or k < len(parts) - 1, "hl": next((i for i, q in enumerate(names, 1) if q == n), 0)}
         for k, n in enumerate(parts)
     ]
+    text, away, gap = ("", False, False) if removed else (why or {}).get(parts[-1], ("", False, False))
     return {"tokens": tokens, "changed": len(parts) > 1 or label.startswith("+") or removed,
-            "reason": "" if removed else (reasons or {}).get(parts[-1], "")}
+            "reason": text, "away": away, "gap": gap}
 
 
-def _items(labels: list[str], names: list[str], removed: bool = False, reasons: dict[str, str] | None = None) -> list[dict]:
-    return [_item(lb, names, removed, reasons) for lb in labels]
+def _items(labels: list[str], names: list[str], removed: bool = False, why: dict | None = None) -> list[dict]:
+    return [_item(lb, names, removed, why) for lb in labels]
 
 
-def _why(day, cell: str) -> dict[str, str]:
-    """그날 사유가 있는 사람들 {이름: 사유}. 사유는 그날 그 사람 전체라 당번 칸에도 붙는다."""
-    return {n: day.reason(cell, n) for _, n in day.reasons} if day else {}
+def _why(day, cell: str, day_gaps: list[str]) -> dict[str, tuple[str, bool, bool]]:
+    """그 칸 사람들 중 글이나 빠짐이 있는 사람 {이름: (글, 근무로 치지 않음, 빈 칸 빨강)}. 글 = 출근표 사유(그날 그 사람
+    전체라 당번 칸에도 붙는다) 또는 휴가 글(shifts.Day.label), 빨강 = 칸이 day_gaps(그날 gaps, 부르는 쪽이 하루 한 번)에
+    있고 그 사람이 away."""
+    if not day:
+        return {}
+    gap = cell in day_gaps
+    out = {}
+    for n in day.members.get(cell, []):
+        text, away = day.label(cell, n), day.away(cell, n)
+        if text or away:
+            out[n] = (text, away, gap and away)
+    return out
 
 
 def _latest(labels: list[str]) -> list[str]:
@@ -53,9 +65,9 @@ def _latest(labels: list[str]) -> list[str]:
     return [last_name(lb) for lb in labels]
 
 
-def _visible(labels: list[str], why: dict[str, str], history: bool) -> list[str]:
-    """변경 내역 표시를 끄면 지금 사람만 남기고, 사유 있는 사람도 빠진 사람처럼 숨긴다."""
-    return labels if history else [n for n in _latest(labels) if n not in why]
+def _visible(labels: list[str], why: dict[str, tuple[str, bool, bool]], history: bool) -> list[str]:
+    """변경 내역 표시를 끄면 지금 사람만 남기고, 근무로 치지 않는 사람도 빠진 사람처럼 숨긴다(빈 칸 빨강은 남긴다)."""
+    return labels if history else [n for n in _latest(labels) if n not in why or not why[n][1] or why[n][2]]
 
 
 def _member(value: str | None) -> User | None:
@@ -178,7 +190,6 @@ def _active_members(board, depts: list[str] | None = None, types: list[str] | No
 def _cell_context(defs, day, cell: str, d, depts: list[str] | None = None, types: list[str] | None = None, members=()):
     current = day.members[cell] if day else []
     qs = User.objects.filter(name__in=current).order_by("name")
-    why = _why(day, cell)
     # To 목록에 그날 같은 종류 근무를 붙인다(맞교환이 기본이라 무엇과 바뀌는지 보이게). 점심당번 칸은 그날 근무조를
     want = SLOT if is_slot_cell(cell) else SHIFT
     kinds = [x.key for x in ordered(defs) if kind(x.key) == want]
@@ -188,7 +199,8 @@ def _cell_context(defs, day, cell: str, d, depts: list[str] | None = None, types
             where[n] = f"{where[n]}·{cell_label(defs, k)}" if n in where else cell_label(defs, k)  # 관제 여러 칸이면 모두
     current_members = list(_filtered(qs, depts or [], types or []))
     for m in current_members:
-        m.reason = why.get(m.name, "")  # 사유 선택의 지금 값 표시
+        m.reason = day.reason(cell, m.name)  # 사유 선택의 지금 값 표시(출근표 사유만, 휴가는 아님)
+        m.label = day.label(cell, m.name)  # From 목록 글(출근표 사유 또는 휴가)
     return {
         "d": d, "cell": cell, "label": cell_label(defs, cell), "slot": is_slot_cell(cell),
         "lunch": cell == LUNCH,  # 사유 선택 없음, 늘 교체
@@ -279,8 +291,8 @@ def roster(request):
             if flt:
                 it["d"], it["t"] = info.get(last, ("", ""))
             for t in it["tokens"]:
-                t["me"] = bool(me) and t["name"] == me and not t["struck"]
-            here = here or (bool(me) and last == me and not it.get("rm") and not it["reason"])
+                t["me"] = bool(me) and t["name"] == me and not t["struck"] and not it["away"]  # 빠진 칸은 '나' 칠 대신 회색·빨강
+            here = here or (bool(me) and last == me and not it.get("rm") and not it["away"])
         return here
 
     def section(p: dict, d: date, other: bool) -> dict:
@@ -288,9 +300,10 @@ def roster(request):
         nw = p["no_work"].get(d)
         no_work = nw is not None
         cells, here = {}, []
+        day_gaps = gaps(found) if found else []
         for x in display_order(defs):
-            why = _why(found, x.key)
-            items = _items(found.cells[x.key].labels, names, reasons=why) if found else []
+            why = _why(found, x.key, day_gaps)
+            items = _items(found.cells[x.key].labels, names, why=why) if found else []
             gone = _items(found.cells[x.key].removed, names, True) if found and not no_work else []  # 근무 없음으로 지운 사람은 글이 대신한다
             for it in gone:
                 it["rm"] = True
@@ -313,6 +326,9 @@ def roster(request):
             "covered": no_work and not any(c["n"] for c in cells.values()),  # 지운 사람(취소선)만 있으면 덮는다
             "edit": (p["edit_past"] if d < today else p["edit_now"]) and not other and found is not None,  # 배포된 근무표가 있는 날만
             "commute": commute, "duty": duty, "slot_n": sum(c["n"] for c in duty),
+            # 접힌 관제 요약에도 빈 칸 수(빨강), 범례의 빨강 설명은 보이는 기간에 빈 칸이 있을 때만
+            "slot_gaps": sum(1 for c in duty if any(it["gap"] for it in c["items"])),
+            "gap": any(it["gap"] for c in cells.values() for it in c["items"]),
             "mine": my_shifts, "my_slots": [c["time"] for c in duty if c["key"] in here],
         }
 
@@ -348,6 +364,7 @@ def roster(request):
         "multi": multi, "bq": sq, "sel_codes": [b.code for b in chosen] if sq else [],
         "sel_names": " + ".join(b.name for b in chosen), "page_nq": quote(page_next), "page_next": page_next,
         "view_only": view_only, "to_mine": _to_mine(chosen, home, view_only), "home_code": home.code if home else "",
+        "has_gap": any(s["gap"] for w in days for d in w for s in d["sections"]),
         "can_click": any(s["edit"] for w in days for d in w for s in d["sections"]),  # 범례 '칸을 누르면…'
         "weeks": days, "export": export,
         "my_days": sum(1 for w in days for d in w if d["my"] and not d["other"]) if view == "month" and request.user.department_id else None,  # 근무표에 없는 계정은 표시 안 함  # 스케줄 체크를 따르는 값은 roster.js 가 다시 센다
@@ -434,12 +451,13 @@ def _day_part(request, board: Board, d: date, home, multi: bool, page_next: str,
     bq = boards.link_query(home, board)
     sections = []
     if found:  # 근무 없음 날도 글 아래에 칸(필요한 사람을 넣는다)
+        day_gaps = gaps(found)
         for k in filter(shown, [x.key for x in display_order(defs)]):  # 출근조 먼저, 관제는 뒤에 묶어서
+            why = _why(found, k, day_gaps)
             ctx = _cell_context(defs, found, k, d, depts, types, members)
             ctx.update(
                 next=page_next + (f"#{board.code}-{k}" if multi else ""),  # 저장 뒤 이 화면 그대로(둘 이상이면 그 칸으로)
-                items=_items(_visible([x for x in found.cells[k].labels if keep(x)], _why(found, k), history), [],
-                             reasons=_why(found, k)),
+                items=_items(_visible([x for x in found.cells[k].labels if keep(x)], why, history), [], why=why),
                 removed_items=_items([x for x in found.cells[k].removed if keep(x)], [], True) if history else [],
             )
             sections.append(ctx)

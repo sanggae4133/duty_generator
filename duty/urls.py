@@ -12,6 +12,7 @@ from .views import collect as collect_views
 from .views.common import HIGH, LOW
 from .views import feedback as feedback_views
 from .views import help as help_views
+from .views import leave as leave_views
 from .views import manage as manage_views
 from .views import roster as roster_views
 
@@ -43,6 +44,8 @@ urlpatterns = [
     path("me/", roster_views.me, name="me"),
     path("me/export.xlsx", roster_views.me_export, name="me_export"),
     path("export.xlsx", roster_views.roster_export, name="roster_export"),
+    path("leave/", leave_views.index, name="leave"),
+    path("leave/<int:pk>/delete/", leave_views.delete, name="leave_delete"),
     path("prefs/", roster_views.roster_prefs, name="roster_prefs"),
     path("collect/", collect_views.index, name="collect_index"),
     path("collect/<int:pid>/<str:code>/", collect_views.table, name="collect_table"),

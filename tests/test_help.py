@@ -196,7 +196,8 @@ def test_period_text_help_for_every_board_admin(client, people, videos):
     """근무표 관리자 모두에게 글 도움말 하나(근무표 통합 2단계). 단계 줄은 내가 관리하는 근무표마다 그 근무표의 단계 이름으로."""
     from duty.models import Board
     client.force_login(people["member"])
-    assert "<h4>글 도움말</h4>" not in client.get("/help/").content.decode()
+    member_body = client.get("/help/").content.decode()  # 모두에게 보이는 글은 '휴가 등록'뿐
+    assert "휴가 등록" in member_body and "회차 운영(단계" not in member_body
     client.force_login(people["admin"])
     body = client.get("/help/").content.decode()
     assert body.index("<h4>사용법 영상</h4>") < body.index("<h4>글 도움말</h4>") < body.index("회차 운영(단계·출근표·생성·배포)")
@@ -215,7 +216,7 @@ def test_manager_text_explains_fill(client, people, videos):
     """채우기 버튼은 입력 담당자에게도 보이므로(2단계) 출근표 입력 글에 설명이 있다."""
     client.force_login(people["manager"])
     body = client.get("/help/").content.decode()
-    assert "[지난주와 같게]" in body and "[2주 전 기준으로 채우기]" in body and "<h4>글 도움말</h4>" not in body
+    assert "[지난주와 같게]" in body and "[2주 전 기준으로 채우기]" in body and "회차 운영(단계" not in body
 
 
 def test_settings_text_help_for_board_admins(client, people, videos):

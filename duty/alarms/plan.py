@@ -112,7 +112,7 @@ def _targets(r, destinations):
 def _personal(defs, r, day, cells, starts, deliveries, now, destinations, today, closed):
     out = []
     for c in cells:
-        if day.excused(r.member_name):  # 사유가 있으면 근무로 치지 않는다. 이미 보낸 알림의 취소도 보내지 않는다
+        if day.away(c, r.member_name):  # 사유·휴가로 근무로 치지 않는 칸. 이미 보낸 알림의 취소도 보내지 않는다
             continue
         start = starts[c]
         if not send_at(r.timing, r.offset, r.at_minute, day.date, start, closed) <= now < start:
@@ -145,8 +145,8 @@ def _report(defs, r, day, cells, starts, info, deliveries, now, dept_names, synt
         dept, typ = info.get(name, ("", ""))
         return (not r.depts or dept in r.depts) and (not r.types or typ in r.types)
 
-    now_cells = {c: m.report_names([join_reason(n, day.reason(c, n)) for n in day.members.get(c, []) if keep(n)])
-                 for c in cells}  # 가(휴가)
+    now_cells = {c: m.report_names([join_reason(n, day.label(c, n)) for n in day.members.get(c, []) if keep(n)])
+                 for c in cells}  # 가(휴가)·가(휴가 09:00~13:00)
     lines = [f"{m.report_label(defs, c)} {v}" for c, v in now_cells.items()]
     cond = "·".join([dept_names.get(x, x) for x in r.depts] + list(r.types))
     # 변경 표지만 빼고 보이는 내용 전체(머리·조건·근무표)

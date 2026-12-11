@@ -83,7 +83,7 @@
 </div>
 {% if view == 'month' %}<section id="mday" class="mday" aria-live="polite"></section>{% endif %}
 {% for mm in month_memos %}{% include "duty/_memo.html" with scope="month" md=mm.date ms=mm.memos p=mm.p %}{% endfor %}
-<p class="legend"><small><span class="tk me">빨간 이름표</span> = 나<span class="h"> · <span class="chg">굵은 기울임</span> = 배포 뒤 바뀐 근무 · <b>A&gt;B</b> = A에서 B로 · <s>취소선</s> = 빠진 사람 · <span class="exc"><s>이름(휴가)</s></span> = 사유로 그날 근무 아님</span>{% if can_click %} · 칸을 누르면 바꿀 수 있습니다{% endif %}</small></p>
+<p class="legend"><small><span class="tk me">빨간 이름표</span> = 나<span class="h"> · <span class="chg">굵은 기울임</span> = 배포 뒤 바뀐 근무 · <b>A&gt;B</b> = A에서 B로 · <s>취소선</s> = 빠진 사람 · <span class="exc"><s>이름(휴가)</s></span> = 사유로 그날 근무 아님</span>{% if has_gap %} · <span class="lb exc gap"><s>빨간 굵은 이름</s></span> = 휴가·사유로 비는 당번 칸, 바꿔야 함{% endif %}{% if can_click %} · 칸을 누르면 바꿀 수 있습니다{% endif %}</small></p>
 </div>
 <script src="{% static 'duty/roster.js' %}"></script>
 {% endblock %}
